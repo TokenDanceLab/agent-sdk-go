@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0
+	github.com/google/jsonschema-go v0.4.4
 	github.com/openai/openai-go/v3 v3.111.0
 )
 
