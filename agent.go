@@ -1,4 +1,12 @@
 // Package agents runs a bounded tool loop with a caller-supplied model and executor.
+//
+// An Agent asks the model for one decision at a time. The host checks every
+// tool call. A successful call becomes a receipt for the next decision.
+// Run state stays in memory. If Run returns an error, check Result.Unconfirmed
+// and earlier receipts before retrying any operation.
+//
+// The chatcompletions subpackage provides an optional HTTP adapter. A custom
+// Model can run entirely offline.
 package agents
 
 import (
@@ -9,19 +17,26 @@ import (
 )
 
 var (
-	ErrConfig        = errors.New("agents: missing model or negative step limit")
-	ErrInvalidStep   = errors.New("agents: expected a final answer or one identified tool call")
+	// ErrConfig reports a missing model or an invalid step budget.
+	ErrConfig = errors.New("agents: missing model or negative step limit")
+	// ErrInvalidStep indicates an empty, ambiguous or unidentified decision.
+	ErrInvalidStep = errors.New("agents: expected a final answer or one identified tool call")
+	// ErrDuplicateCall prevents dispatching the same ID twice in one run.
 	ErrDuplicateCall = errors.New("agents: repeated tool call ID")
-	ErrStepLimit     = errors.New("agents: no model step left after the proposed tool call")
+	// ErrStepLimit prevents a call that would leave no step for its result.
+	ErrStepLimit = errors.New("agents: no model step left after the proposed tool call")
 	// ErrDenied signals that the host refused a call before it had any effect.
 	ErrDenied = errors.New("agents: tool call denied")
 )
+
+// Model chooses the next step from a snapshot of the current turn.
+type Model func(context.Context, Turn) (Step, error)
 
 // Agent holds configuration. Each Run has its own history and call IDs.
 // Sharing an Agent across goroutines requires concurrency-safe callbacks.
 type Agent struct {
 	// Model returns one decision. The caller supplies any provider configuration.
-	Model func(context.Context, Turn) (Step, error)
+	Model Model
 	// Execute checks the current authority and dispatches one call. Nil denies
 	// every call. Return ErrDenied only when the call never took effect.
 	Execute func(context.Context, Call) (string, error)
