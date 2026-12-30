@@ -122,6 +122,24 @@ func TestPersistentACP(t *testing.T) {
 			t.Fatal(entries, err)
 		}
 	})
+	t.Run("different storage profile", func(t *testing.T) {
+		dst := privateDir(t)
+		files, err := os.ReadDir(state)
+		if err != nil || len(files) != 1 {
+			t.Fatal(files, err)
+		}
+		name := files[0].Name()
+		raw, err := os.ReadFile(filepath.Join(state, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		p := persistent(t, "", dst, "--offline")
+		p.restore("load", id, project)
+		p.rejected()
+	})
 	t.Run("moved and replaced", func(t *testing.T) {
 		moved := project + "-renamed"
 		if err := os.Rename(project, moved); err != nil {

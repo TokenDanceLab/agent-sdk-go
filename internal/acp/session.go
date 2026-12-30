@@ -106,6 +106,7 @@ func chunk(kind, text string) object {
 func (n toolNotice) start() object {
 	return object{"sessionUpdate": "tool_call", "toolCallId": n.ID, "title": n.Name, "kind": n.Name, "status": "in_progress"}
 }
+
 func (n toolNotice) finish(status string) object {
 	return object{"sessionUpdate": "tool_call_update", "toolCallId": n.ID, "status": status}
 }

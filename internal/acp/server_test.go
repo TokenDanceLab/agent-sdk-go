@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,5 +53,17 @@ func TestEOFWithBlockedOutput(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("EOF waited for a client that stopped reading")
+	}
+}
+
+func TestSessionStorageIsOptIn(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{".", filepath.Join(dir, "missing")} {
+		if err := (Config{SessionDir: path}).Serve(strings.NewReader(""), io.Discard); err != errSessionDir {
+			t.Fatalf("invalid directory accepted: %v", err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal(entries, err)
 	}
 }

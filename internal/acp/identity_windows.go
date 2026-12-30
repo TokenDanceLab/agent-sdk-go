@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-// Windows permissions come from the user's ACL, not Unix mode bits.
+// Windows permissions come from the user's ACL.
 // Require a nonsymlink directory. The caller selects a private profile path.
 func privateDirectory(info os.FileInfo) bool {
 	data, ok := info.Sys().(*syscall.Win32FileAttributeData)

@@ -26,9 +26,10 @@ type transcriptTurn struct {
 type toolNotice struct{ ID, Name, Preamble string }
 
 var (
-	errWorkspace = errors.New("cannot verify editor session")
-	turns        = []byte("acp/transcript/v1")
-	binding      = []byte("scope")
+	errSessionDir = errors.New("--session-dir must name an existing private absolute directory")
+	errWorkspace  = errors.New("cannot verify editor session")
+	turns         = []byte("acp/transcript/v1")
+	binding       = []byte("scope")
 )
 
 func storagePath(dir string) (string, error) {
@@ -98,6 +99,12 @@ func (c Config) scope(s *session, id string) ([32]byte, error) {
 }
 
 func (c Config) attach(s *session, id string, create bool) ([]transcriptTurn, error) {
+	// Recheck the directory at the point of opening a file. Permissions or
+	// the target of a parent link may have changed since initialization.
+	dir, err := storagePath(c.SessionDir)
+	if err != nil || dir != c.SessionDir {
+		return nil, errWorkspace
+	}
 	digest, err := c.scope(s, id)
 	if err != nil {
 		return nil, err

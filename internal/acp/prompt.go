@@ -38,9 +38,11 @@ func (s *server) prompt(ctx context.Context, sess *session, id jsontext.Value, s
 		// Do not copy provider responses, credentials or local paths to the wire.
 		s.fail(id, -32603, "Agent run failed")
 		return
-	case sess.commit(turn) != nil:
-		s.fail(id, -32603, "Could not save this turn")
-		return
+	default:
+		if err := sess.commit(turn); err != nil {
+			s.fail(id, -32603, "Could not save this turn")
+			return
+		}
 	}
 	s.send(object{"id": id, "result": object{"stopReason": reason}})
 }

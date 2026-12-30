@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"runtime/debug"
 	"strings"
 	"sync"
 
@@ -47,7 +48,7 @@ func (c Config) Serve(in io.Reader, out io.Writer) error {
 	if c.SessionDir != "" {
 		dir, err := storagePath(c.SessionDir)
 		if err != nil {
-			return err
+			return errSessionDir
 		}
 		c.SessionDir = dir
 	}
@@ -155,8 +156,13 @@ func (s *server) handle(line []byte) {
 			caps["loadSession"] = true
 			caps["sessionCapabilities"] = object{"resume": object{}}
 		}
+		version := "(devel)"
+		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+			version = info.Main.Version
+		}
 		s.send(object{"id": r.ID, "result": object{
 			"protocolVersion": 1, "agentCapabilities": caps,
+			"agentInfo":   object{"name": "tdagent", "version": version},
 			"authMethods": []string{},
 		}})
 	case "session/new", "session/load", "session/resume":

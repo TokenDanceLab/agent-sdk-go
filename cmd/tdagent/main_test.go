@@ -37,6 +37,7 @@ type frame struct {
 	}
 	Result struct {
 		ProtocolVersion   int
+		AgentInfo         struct{ Name, Version string }
 		AgentCapabilities struct {
 			LoadSession         *bool
 			SessionCapabilities struct{ Resume *struct{} }
@@ -129,7 +130,8 @@ func (p *peer) init() {
 	p.t.Helper()
 	p.send(1, "initialize", obj{"protocolVersion": 1, "clientCapabilities": obj{}})
 	r := p.next(1).Result
-	if r.ProtocolVersion != 1 || r.AgentCapabilities.LoadSession == nil || *r.AgentCapabilities.LoadSession {
+	if r.ProtocolVersion != 1 || r.AgentInfo.Name != "tdagent" || r.AgentInfo.Version == "" ||
+		r.AgentCapabilities.LoadSession == nil || *r.AgentCapabilities.LoadSession || r.AgentCapabilities.SessionCapabilities.Resume != nil {
 		p.t.Fatal(p.out.Text())
 	}
 }
