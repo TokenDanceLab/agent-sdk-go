@@ -2,26 +2,32 @@
 
 [简体中文](README.zh-CN.md) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
 
-Run tools, change course mid-task, and see which actions took effect.
+Build a Go agent that calls tools and can change course mid-task.
+When a user changes their mind, keep receipts for completed actions
+and skip the work that is still pending.
+
 The `agents` package uses only the Go standard library. The optional
-`providers` package connects the same loop to OpenAI and Anthropic
-through their official Go clients.
+`providers` package connects to OpenAI and Anthropic through their
+official Go clients.
 
 ## Try a change of plan
 
-Use Go 1.27.5 or newer. From the repository root, run the
-[offline example](examples/steer/main.go).
+With Go 1.27.5 or newer, try [v0.1.0](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.1.0)
+in an empty directory. Go downloads the SDK on the first run. The example
+uses a scripted plan and needs no model or API key.
 
 ```sh
-go run ./examples/steer
+go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.1.0
 ```
 
-The planner proposes saving a draft and publishing it. After the save, the
-host sends “Keep the draft private.” The example checks the files in a
-temporary directory and handles a queued request for a summary. Look for
-these events in the output.
+The [planner](examples/steer/main.go) proposes saving a draft and publishing
+it. After the save, the user says “Keep the draft private.” The program
+checks that only the draft exists in a temporary directory, then handles
+a queued request for a summary. Look for `tool_skipped publish`.
 
 ```text
+1 model_started
+1 tool_requested save
 1 tool_confirmed save
 1 steered
 1 tool_skipped publish
@@ -34,13 +40,20 @@ these events in the output.
 Draft saved. The draft is private.
 ```
 
-This example needs no model or API key. To see what happens when a write
-succeeds but its reply is lost, run the [file tests](approval_test.go).
-The result preserves earlier receipts and identifies the uncertain call.
+## Install in a Go project
+
+Run these commands in an existing Go module. If you are starting in an
+empty directory, run `go mod init example.com/stock` first.
 
 ```sh
-go test -v -run '^TestApprovedWrite$' .
+go get github.com/TokenDanceLab/agent-sdk-go@v0.1.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup
 ```
+
+The [stock lookup](examples/lookup/main.go) prints `paper in stock: 24`.
+These commands use the [v0.1.0 API](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.1.0),
+which runs tools one at a time in request order. The source examples in
+this repository track `main`.
 
 ## Embed a turn
 
@@ -59,8 +72,8 @@ if err != nil {
 fmt.Println(result.Text)
 ```
 
-See the [runnable examples](example_test.go) and [stock lookup](examples/lookup/main.go).
-New code supplies tool requests as `Step.Calls`, including a batch of one.
+See the [runnable examples](example_test.go). Return tool requests in
+`Step.Calls`, even when the model asks for just one tool.
 `MaxSteps` limits model decisions and defaults to eight. `MaxCalls` limits
 admitted calls across the run and defaults to 32.
 
@@ -108,7 +121,8 @@ tool schema and lookup result to a hosted model. It can incur charges.
 
 To run it, set `AGENT_BASE_URL` to a trusted HTTPS base URL including
 `/v1` and `AGENT_MODEL` to the served model name. Supply `AGENT_API_KEY`
-through your secret manager. Choose **one** matching protocol.
+through your secret manager. From the repository root, choose the protocol
+that matches your endpoint.
 
 ```sh
 go run ./examples/live -protocol responses -stream
@@ -120,8 +134,17 @@ are provisional.
 
 ## Development
 
-To try a sibling checkout, run these commands inside the consuming Go
-module. The local replacement resolves the placeholder version.
+From the repository root, run the draft example and the
+[file tests](approval_test.go). The tests show which operation to
+check before retrying a write when its acknowledgement was lost.
+
+```sh
+go run ./examples/steer
+go test -v -run '^TestApprovedWrite$' .
+```
+
+To test SDK changes in a sibling project, run these commands in that
+project's Go module. The local replacement resolves the placeholder version.
 
 ```sh
 go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go
@@ -143,4 +166,8 @@ changes, add a test using the exported interface. Keep credentials, private
 prompts and customer data out of issues, logs and fixtures. Report security
 concerns privately through the [organization's security policy](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md).
 
-The interface is experimental and may change before v1. [Apache License 2.0](LICENSE).
+The interface is experimental and may change before v1.
+
+## License
+
+[Apache License 2.0](LICENSE)
