@@ -3,7 +3,7 @@
 Install with Go 1.27.5 or newer.
 
 ```sh
-go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.4.0
+go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.5.0
 ```
 
 Alternatively, build from the repository root and configure an [Agent Client Protocol](https://agentclientprotocol.com/protocol/initialization)
@@ -49,6 +49,61 @@ They exclude dot-prefixed paths, symlinks, `vendor` and `node_modules`.
 There are no writes, shell commands or MCP servers. Resource links are
 passed as text references and never fetched.
 
-Sessions live in memory and accept one prompt at a time per session.
-Closing stdin cancels active work and ends the process. `loadSession` is
-false. To run the subprocess and loopback tests, use `go test ./cmd/tdagent`.
+## Reopen a conversation
+
+By default, history lives in memory until the process exits. To keep a
+conversation across restarts, create a private directory outside the project
+and configure the client to pass its absolute path to `--session-dir`.
+For a local trial on Linux or macOS, run both processes with the same path.
+
+```sh
+sessions="$(mktemp -d)"
+tdagent acp --offline --session-dir "$sessions"
+```
+
+On Windows, use a directory in your private user profile with access
+restricted to your account. On Unix, the directory must belong to the
+current user and grant no group or other access. Use a local filesystem
+that supplies stable file IDs and creation times.
+
+1. Send the three requests above. Save the session ID and wait for
+   `end_turn`. Close stdin to release the file.
+2. Restart the command with the same options and send `initialize`.
+3. Use one of the following [ACP requests](https://agentclientprotocol.com/protocol/v1/session-setup)
+   with the original project directory and ID. Wait for the response before
+   sending a new prompt.
+
+**Rebuild the editor transcript** with `session/load`. The agent sends the
+completed questions, answers and tool status updates before it replies.
+
+```jsonl
+{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"SESSION_ID","cwd":"/path/to/project","mcpServers":[]}}
+```
+
+**Keep an existing transcript** with `session/resume`. The agent restores
+the same context without sending old messages to the client.
+
+```jsonl
+{"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"SESSION_ID","cwd":"/path/to/project","mcpServers":[]}}
+```
+
+Neither operation contacts a model. Each enabled process advertises
+`loadSession` and `sessionCapabilities.resume`. Each session accepts one
+prompt at a time and stays locked until the process exits. Closing stdin
+cancels active work. An interrupted or failed turn is excluded from history.
+
+### What stays on disk
+
+Each file contains the completed conversation and tool status information in
+plaintext. A question or answer may itself include sensitive code. The adapter
+does not save separate copies of tool arguments, file results, endpoint URLs
+or credentials. Keep these files private, outside version control.
+
+Reopening requires the same local user, storage path, project path and
+directory identity. Use the same offline or online mode. Online sessions also require
+the same protocol, endpoint and model. A moved or replaced project requires a
+new session. Use separate directories for different accounts on one service.
+The API key is never used as a session identifier.
+
+From a checkout, run `go test -count=1 ./cmd/tdagent` for the subprocess
+and local HTTP tests.

@@ -281,9 +281,18 @@ endpoint you trust.
 ## Editor sessions
 
 [tdagent](cmd/tdagent/README.md) exposes the same turn loop on ACP stdio.
-Each session owns a directory root and keeps its successful exchanges in
-memory. The read-only editor tools share the terminal source reader.
-The interface advertises no cross-process session loading.
+The read-only tools share the terminal source reader. Each session owns an
+open directory root. History lives in memory unless the user chooses a
+[private session directory](cmd/tdagent/README.md#reopen-a-conversation).
+
+The editor needs completed dialogue and visible tool activity. It shares the
+exclusive local file opener with `sessionfile` and uses a separate transcript
+format. An empty session is durable before `session/new` returns. A successful
+turn commits before `end_turn`. Losing the final acknowledgement can leave
+a completed turn on disk. Use `session/load` to rebuild the transcript before
+deciding whether to submit another prompt. Clients that have their own
+transcript can use `session/resume` without replay. Neither operation reruns
+tools or restores provider state.
 
 ## How to verify
 
