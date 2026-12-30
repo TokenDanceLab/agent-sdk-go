@@ -1,8 +1,6 @@
 module github.com/TokenDanceLab/agent-sdk-go
 
-go 1.26.0
-
-toolchain go1.27.5
+go 1.27.5
 
 require (
 	github.com/anthropics/anthropic-sdk-go v1.84.0

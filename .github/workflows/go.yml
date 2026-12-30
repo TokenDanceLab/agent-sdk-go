@@ -18,32 +18,26 @@ concurrency:
 
 jobs:
   test:
-    name: Go ${{ matrix.go }} on ${{ matrix.os }}
+    name: Go on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
-        go: ['1.26.x', '1.27.x']
-        include:
-          - os: windows-2025
-            go: '1.27.x'
-          - os: macos-15
-            go: '1.27.x'
+        os: [ubuntu-24.04, windows-2025, macos-15]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.go }}
+          go-version-file: go.mod
           cache: false
       - run: go mod download
       - run: go mod verify
       - run: go test -count=1 ./...
       - run: go run ./examples/lookup
-      - if: matrix.os == 'ubuntu-24.04' && matrix.go == '1.27.x'
+      - if: matrix.os == 'ubuntu-24.04'
         name: Check formatting, dependencies, concurrency and vulnerabilities
         shell: bash
         run: |
