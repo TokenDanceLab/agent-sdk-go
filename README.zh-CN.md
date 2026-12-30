@@ -41,7 +41,7 @@ go test -v -run '^TestApprovedWrite$' .
 a := agents.Agent{Model: model, Execute: lookup, MaxSteps: 4}
 result, err := a.Run(ctx, "paper")
 if err != nil {
-    // 重试前检查 result.Unconfirmed 和 result.Receipts。
+    // 重试前检查已确认的回执和所有未确认的调用。
     return err
 }
 fmt.Println(result.Text)
@@ -68,6 +68,26 @@ result, err := a.RunWith(ctx, prompt, controls)
 
 事件顺序、调用 ID 和取消语义见[设计说明](DESIGN.md)。
 
+## 同时查询两项库存
+
+纸张和墨水的库存可以同时查。如果同一批里还有预留库存的操作，就应该按顺序执行。应用可以这样声明哪些查询相互独立。
+
+```go
+a.MaxParallelReads = 2
+a.IsIndependentRead = func(c agents.Call) bool { return c.Name == "stock" }
+```
+
+默认串行执行。只有同一批里的所有调用都符合条件，SDK 才会并发读取。执行器必须支持并发，并在每次调用时检查权限。即使第二个查询先完成，回执也会按请求顺序排列。
+
+多项读取同时失败时，成功的回执仍会保留。请检查 `result.Unconfirmed` 和 `result.AdditionalUnconfirmed` 中列出的所有未确认调用。
+
+[HTTP 示例](examples/parallel/main.go)向本机测试服务发起两次请求。基准测试给每次请求额外加了 10 毫秒的模拟延迟。
+
+```sh
+go run ./examples/parallel
+go test -run '^$' -bench BenchmarkStockHTTP ./examples/parallel
+```
+
 ## 选择协议
 
 通过 `providers.Config.Protocol` 明确指定协议。适配器只向指定端点发送请求，不会切换到另一种协议重试工具操作。
@@ -78,7 +98,7 @@ result, err := a.RunWith(ctx, prompt, controls)
 | OpenAI Responses | `providers.Responses` | `responses` | `/v1/responses` |
 | Anthropic Messages | `providers.Messages` | `messages` | `/v1/messages` |
 
-三种协议都支持流式文本和工具调用。默认每步最多接受一个工具请求。将 `providers.Config.AllowMultipleCalls` 设为 `true` 后，模型可以在同一步提出多个请求，SDK 按提出顺序逐个执行。
+三种协议都支持流式文本和工具调用。默认每步最多接受一个工具请求。将 `providers.Config.AllowMultipleCalls` 设为 `true` 后，模型可以在同一步提出多个请求，是否并发由应用单独决定。
 
 [适配器示例](providers/example_test.go) 使用固定的 HTTP 测试响应。[在线示例](examples/live/main.go) 会把示例问题、工具定义和查询结果发给远端模型，可能产生费用。
 

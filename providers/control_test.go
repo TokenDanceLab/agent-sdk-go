@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
 	"github.com/TokenDanceLab/agent-sdk-go/providers"
@@ -50,8 +51,9 @@ data: {"type":"content_block_start","index":1`)
 func TestBatchAndQueuedInput(t *testing.T) {
 	for _, protocol := range protocols {
 		for _, stream := range []bool{false, true} {
-			for _, correct := range []bool{false, true} {
-				name := fmt.Sprintf("%s/stream=%t/steer=%t", protocol, stream, correct)
+			for _, mode := range []string{"serial", "steer", "parallel"} {
+				correct := mode == "steer"
+				name := fmt.Sprintf("%s/stream=%t/%s", protocol, stream, mode)
 				t.Run(name, func(t *testing.T) {
 					batch, final := multiFrames(protocol, stream)
 					var count atomic.Int32
@@ -114,24 +116,39 @@ func TestBatchAndQueuedInput(t *testing.T) {
 					}
 					steer, follow := make(chan string, 1), make(chan string, 1)
 					follow <- "summarize"
+					secondReady := make(chan struct{})
 					a := agents.Agent{Model: model, Execute: func(ctx context.Context, c agents.Call) (string, error) {
 						switch c.ID {
 						case "call-1":
+							if mode == "parallel" {
+								select {
+								case <-secondReady:
+								case <-ctx.Done():
+									return "", ctx.Err()
+								}
+							}
 							if correct {
 								steer <- "use paper only"
 							}
 							return "paper-count", nil
 						case "call-2":
+							close(secondReady)
 							if correct {
-								t.Fatal("corrected tool ran")
+								t.Error("corrected tool ran")
 							}
 							return "ink-count", nil
 						default:
-							t.Fatal("unknown tool")
+							t.Error("unknown tool")
 							return "", nil
 						}
 					}}
-					got, err := a.RunWith(t.Context(), "Check stock", agents.Controls{Steer: steer, FollowUp: follow})
+					if mode == "parallel" {
+						a.MaxParallelReads = 2
+						a.IsIndependentRead = func(c agents.Call) bool { return c.Name == "stock" }
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+					defer cancel()
+					got, err := a.RunWith(ctx, "Check stock", agents.Controls{Steer: steer, FollowUp: follow})
 					receipts := 2
 					if correct {
 						receipts = 1

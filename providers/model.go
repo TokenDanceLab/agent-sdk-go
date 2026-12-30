@@ -55,7 +55,7 @@ type Config struct {
 	Instructions string
 	Tools        []Tool
 	// AllowMultipleCalls lets the provider propose more than one tool in a
-	// decision. The agent still executes the batch in order.
+	// decision. The host controls execution separately on agents.Agent.
 	AllowMultipleCalls bool
 	// MaxOutputTokens sets the output budget. Zero uses the provider default
 	// for OpenAI protocols and 1024 tokens for Messages.

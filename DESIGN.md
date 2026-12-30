@@ -41,8 +41,7 @@ decisions and `MaxCalls` tool requests. Follow-ups share those budgets.
 The loop checks every ID and name in the batch before the first dispatch.
 A duplicate, an invalid request or a batch exceeding the remaining budget
 prevents the entire batch from starting. Skipped calls consume their IDs
-and call budget. Execution is sequential. Earlier writes are never undone
-because a later call failed.
+and call budget. Earlier writes are never undone because a later call failed.
 
 The host owns the channels. Polls are nonblocking, ignore blanks, and take
 at most one nonblank item per poll. A closed channel drains its buffered
@@ -71,6 +70,50 @@ including an error return, ends with one `RunFinished` event.
 | `Answered` | One answer completed. A queued follow-up may still run. |
 | `RunFinished` | Inspect the outcome and the returned result. An uncertain effect takes priority over cancellation. |
 
+## Independent reads
+
+Execution is serial by default. To opt in, set `MaxParallelReads` above one
+and supply a pure `IsIndependentRead` predicate. The predicate classifies
+requests for scheduling. The executor still checks permission and input.
+One unclassified request serializes the entire decision, even if it comes
+last. Keep writes, dependent reads and approval prompts serial.
+
+For five eligible requests and a limit of two, the loop runs **A and B**,
+then **C and D**, then **E**. The limit applies per run. This leaves a slot
+idle when one read is slow, but gives the host a predictable point to
+stop pending work.
+
+- The loop emits `ToolRequested` in order before launching a group. If a
+  correction arrives during preparation, the whole unstarted group and
+  all later calls are skipped.
+- Once launched, the group finishes before the loop accepts a correction.
+  If B finishes before A, receipts and outcome events still report A then B.
+  A correction now skips C through E and records two prior receipts.
+- Cancellation reaches in-flight executors through their context. The loop
+  waits for them. An error stops later groups and the next model decision.
+  The result keeps successful siblings, even if an earlier read failed.
+  If an executor panics, the loop waits for the group and re-raises the
+  panic on the goroutine that called `Run` or `RunWith`.
+
+For example, if A fails and B succeeds, B has a receipt. A denial applies
+only to the denied call. Other errors populate `Unconfirmed` and then
+`AdditionalUnconfirmed` in request order. The loop joins errors from a
+parallel group, so `errors.Is` can match more than one cause.
+
+### Why the group boundary matters
+
+[Pi](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/agent/src/agent-loop.ts#L524-L533)
+keeps a whole batch serial if any tool requires it. Here the host must
+explicitly identify safe reads. [Google ADK for Go](https://github.com/google/adk-go/blob/ec3c7747bb098a469f3941611c11f25f88ab15fc/internal/llminternal/base_flow.go#L852-L877)
+stores concurrent results by request index, which also lets our adapters
+pair each response with the right call.
+
+The OpenAI Agents SDK separates [local concurrency](https://github.com/openai/openai-agents-python/blob/e3b476e963b14f31e7f3c6b7de51135aa1afed0c/src/agents/run_config.py#L153-L157)
+from the model's ability to request several calls and [fills available slots](https://github.com/openai/openai-agents-python/blob/e3b476e963b14f31e7f3c6b7de51135aa1afed0c/src/agents/run_internal/tool_execution.py#L1822-L1834)
+as work finishes. This loop waits for the group. A user who changes course
+while A is running can still prevent C from starting, even if B finishes
+immediately.
+
 ## Authority and failure
 
 A proposed call is untrusted input. The executor validates the tool name,
@@ -82,7 +125,7 @@ permission immediately before a write, especially after waiting for a user.
 | --- | --- |
 | Success | `Text` is final. Each confirmed tool call has a receipt. |
 | Executor returns `ErrDenied` | The host guarantees that the refused call had no effect. |
-| Executor returns another error | `Unconfirmed` identifies the call to reconcile at its destination. |
+| Executor returns another error | Reconcile `Unconfirmed` and any `AdditionalUnconfirmed` calls. |
 | Model fails or the context is cancelled | Inspect prior receipts. A write acknowledged during cancellation stays confirmed. |
 
 Request IDs only guard against duplicates **within one run**. A fresh ID
@@ -123,6 +166,7 @@ The [two-tool example](providers/loop_test.go) exercises three decisions
 over each protocol, with streaming both on and off. It checks that each
 request includes the previous calls and receipts once, in order.
 
+- [Parallel reads](parallel_test.go) and [loopback HTTP benchmark](examples/parallel/main_test.go)
 - [Run controls](control_test.go) and [batch protocol checks](providers/control_test.go)
 - [Execution loop](agent_test.go) and [file effects](approval_test.go)
 - [Chat Completions](providers/model_test.go) and [native protocol round trips](providers/protocol_test.go)

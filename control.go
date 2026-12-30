@@ -7,7 +7,8 @@ import (
 )
 
 // Controls belongs to one run. The host owns the channels and their buffers.
-// RunWith never waits for input, closes a channel or starts a goroutine.
+// RunWith never waits for input or closes a channel. Only independent reads
+// can run concurrently within a run.
 // Use context cancellation to stop the run. Buffered inputs left after
 // return remain available to the host.
 type Controls struct {

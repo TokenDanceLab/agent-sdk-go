@@ -53,7 +53,7 @@ tools.
 a := agents.Agent{Model: model, Execute: lookup, MaxSteps: 4}
 result, err := a.Run(ctx, "paper")
 if err != nil {
-    // Check result.Unconfirmed and result.Receipts before retrying.
+    // Check receipts and all unconfirmed calls before retrying.
     return err
 }
 fmt.Println(result.Text)
@@ -87,6 +87,30 @@ result, err := a.RunWith(ctx, prompt, controls)
 
 [Design](DESIGN.md) covers event order, call IDs and cancellation.
 
+## Read two sources at once
+
+Two stock checks can overlap. A stock check followed by a reservation
+should run in order. The application makes that choice.
+
+```go
+a.MaxParallelReads = 2
+a.IsIndependentRead = func(c agents.Call) bool { return c.Name == "stock" }
+```
+
+Every call in the decision must qualify. Otherwise the whole batch runs
+serially, the default. Use a concurrency-safe executor and check permission
+inside it on every call. Receipts follow request order even if the second
+read finishes first. If several reads fail, inspect `result.Unconfirmed`
+and `result.AdditionalUnconfirmed` alongside the successful receipts.
+
+The [HTTP example](examples/parallel/main.go) makes two requests to a
+loopback server. The benchmark adds 10 ms of simulated latency per request.
+
+```sh
+go run ./examples/parallel
+go test -run '^$' -bench BenchmarkStockHTTP ./examples/parallel
+```
+
 ## Choose a protocol
 
 Set `providers.Config.Protocol` explicitly. The adapter sends each request
@@ -100,8 +124,8 @@ to one endpoint. It never retries a tool call on another protocol.
 
 All three support streaming and tool calls. Set
 `providers.Config.AllowMultipleCalls` to `true` to accept multiple tools
-in one decision. Calls execute one at a time in the order requested.
-The default accepts at most one call per decision.
+in one decision. By default each decision may contain at most one call.
+The adapter setting alone keeps execution serial.
 The [adapter example](providers/example_test.go) uses an HTTP test fixture.
 The [live example](examples/live/main.go) sends a sample stock question,
 tool schema and lookup result to a hosted model. It can incur charges.

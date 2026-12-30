@@ -3,13 +3,6 @@
 These are proposed milestones. Each should be useful to an application
 on its own.
 
-## Evaluate concurrent reads
-
-The current loop executes a batch in order. Consider parallel reads when
-a real workload benefits from overlapping independent calls. Require an
-explicit host declaration, bound concurrency, preserve receipt order and
-test cancellation while a batch is active. Keep writes sequential.
-
 ## Support an editor over ACP
 
 Offer `tdagent acp` as an optional command that uses the same turn loop.

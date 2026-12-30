@@ -2,8 +2,8 @@
 //
 // An Agent asks the model for one decision at a time. The host checks every
 // tool call. A successful call becomes a receipt for the next decision.
-// Run state stays in memory. If Run returns an error, check Result.Unconfirmed
-// and earlier receipts before retrying any operation.
+// Run state stays in memory. If Run returns an error, check the receipts
+// and all unconfirmed calls in Result before retrying any operation.
 //
 // The providers subpackage connects to Chat Completions, Responses and
 // Messages endpoints. A custom Model can run entirely offline.
@@ -46,9 +46,15 @@ type Agent struct {
 	MaxSteps int
 	// MaxCalls limits admitted calls across the whole run, including skipped calls. Zero means 32.
 	MaxCalls int
+	// MaxParallelReads bounds simultaneous reads per run. Zero or one is serial.
+	MaxParallelReads int
+	// IsIndependentRead must opt in every call in a batch for parallel execution.
+	// Only classify independent, side-effect-free calls with a concurrency-safe
+	// executor. This check must be pure. Execute still authorizes each call.
+	IsIndependentRead func(Call) bool
 }
 
-// Turn is a snapshot of the prompt and confirmed receipts, in execution order.
+// Turn is a snapshot of the prompt and confirmed receipts, in request order.
 type Turn struct {
 	Prompt string
 	// Inputs contains accepted corrections and follow-ups in order.
@@ -82,7 +88,7 @@ type Receipt struct {
 }
 
 // Result retains confirmed receipts even on error. Text is final only on success.
-// If Unconfirmed is set, reconcile that operation before attempting another run.
+// Reconcile Unconfirmed and AdditionalUnconfirmed before retrying.
 type Result struct {
 	// Steps counts model decisions started, including failed requests.
 	Steps int
@@ -90,7 +96,9 @@ type Result struct {
 	Inputs      []Input
 	Text        string
 	Receipts    []Receipt
-	Unconfirmed *Call
+	Unconfirmed *Call // First uncertain call in request order.
+	// AdditionalUnconfirmed lists any further uncertain calls in request order.
+	AdditionalUnconfirmed []Call `json:",omitempty"`
 }
 
 // Run alternates model decisions and tool calls without additional input.
@@ -111,7 +119,7 @@ func (a Agent) RunWith(ctx context.Context, prompt string, control Controls) (Re
 
 func (a Agent) loop(ctx context.Context, prompt string, control Controls) (Result, error) {
 	var result Result
-	if a.Model == nil || a.MaxSteps < 0 || a.MaxCalls < 0 {
+	if a.Model == nil || a.MaxSteps < 0 || a.MaxCalls < 0 || a.MaxParallelReads < 0 {
 		return result, ErrConfig
 	}
 	if a.MaxSteps == 0 {
@@ -183,58 +191,4 @@ func (a Agent) loop(ctx context.Context, prompt string, control Controls) (Resul
 			return result, err
 		}
 	}
-}
-
-// dispatch validates the complete batch before its first effect. A correction
-// closes the remaining calls as skipped, so only confirmed effects become receipts.
-func (a Agent) dispatch(ctx context.Context, control Controls, result *Result, seen map[string]bool, proposed []Call) error {
-	calls := slices.Clone(proposed)
-	for _, call := range calls {
-		if strings.TrimSpace(call.ID) == "" || strings.TrimSpace(call.Name) == "" {
-			return ErrInvalidStep
-		}
-		if seen[call.ID] {
-			return ErrDuplicateCall
-		}
-		seen[call.ID] = true
-	}
-	number := result.Steps
-	for i, call := range calls {
-		if err := ctx.Err(); err != nil {
-			control.skip(number, calls[i:])
-			return err
-		}
-		if control.take(ctx, result, number, "") {
-			control.skip(number, calls[i:])
-			break
-		}
-		if a.Execute == nil {
-			control.emit(ToolDenied, number, call)
-			control.skip(number, calls[i+1:])
-			return ErrDenied
-		}
-		control.emit(ToolRequested, number, call)
-		if err := ctx.Err(); err != nil {
-			control.skip(number, calls[i:])
-			return err
-		}
-		if control.take(ctx, result, number, "") {
-			control.skip(number, calls[i:])
-			break
-		}
-		output, err := a.Execute(ctx, call)
-		if err != nil {
-			if errors.Is(err, ErrDenied) {
-				control.emit(ToolDenied, number, call)
-			} else {
-				result.Unconfirmed = &call
-				control.emit(ToolUnconfirmed, number, call)
-			}
-			control.skip(number, calls[i+1:])
-			return err
-		}
-		result.Receipts = append(result.Receipts, Receipt{Call: call, Output: output})
-		control.emit(ToolConfirmed, number, call)
-	}
-	return nil
 }
