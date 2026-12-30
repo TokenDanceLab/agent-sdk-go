@@ -1,0 +1,32 @@
+{
+  "Version": 1,
+  "Head": 0,
+  "Run": {
+    "Answer": "",
+    "RunID": "old",
+    "Prompt": "inventory",
+    "Result": {
+      "Steps": 1,
+      "Inputs": [],
+      "Text": "",
+      "Receipts": [
+        {
+          "Call": {
+            "ID": "1",
+            "Name": "stock",
+            "Input": "paper"
+          },
+          "Output": "24"
+        }
+      ],
+      "Unconfirmed": null
+    },
+    "MaxSteps": 8,
+    "MaxCalls": 32,
+    "Seen": [
+      "1"
+    ],
+    "Waiting": [],
+    "InFlight": 0
+  }
+}

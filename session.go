@@ -121,7 +121,10 @@ func (s *Session) RunWith(ctx context.Context, a Agent, prompt string, c Control
 }
 
 // Resume continues the saved turn using current permissions and remaining
-// budgets. It never replays an in-flight operation.
+// budgets. Resolve uncertain tool effects first. Hosted runs also require
+// a verified model outcome. A v1 journal has no model attempt ID. If an
+// interrupted v1 decision is ambiguous, verify it externally before
+// resuming without a Host or discarding the turn.
 func (s *Session) Resume(ctx context.Context, a Agent, c Controls) (Result, error) {
 	return s.run(ctx, a, "", c, true)
 }
@@ -180,15 +183,24 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 		}
 		r = &checkpoint{Pending: Pending{RunID: rand.Text(), Prompt: prompt}}
 	}
-	// A legacy, non-hosted run can have an unknown outcome without an
-	// enforceable intent. Upgrading it must not silently retry that request.
-	if resume && r.Policy == 0 && c.Host != nil && len(r.Result.Attempts) > 0 && r.latest().Status == ModelUnknown {
-		r.Policy = c.Host.policy()
-		r.OpenAttempt = r.latest().ID
-		if err := s.commit(s.cursor.Head, r, nil); err != nil {
-			return r.Result, err
+	if resume && r.Policy == 0 && c.Host != nil {
+		switch {
+		case len(r.Result.Attempts) == 0:
+			// v1 saved the step count before calling Model. A receipt proves
+			// the first decision, but v1 did not record which later step
+			// produced a receipt. Never manufacture an attempt ID.
+			firstCallKnown := r.Result.Steps == 1 && len(r.Result.Receipts) != 0
+			if r.Result.Steps > 0 && !firstCallKnown && r.Answer == "" && len(r.Waiting) == 0 {
+				return r.Result, ErrModelUnresolved
+			}
+		case r.latest().Status == ModelUnknown:
+			r.Policy = c.Host.policy()
+			r.OpenAttempt = r.latest().ID
+			if err := s.commit(s.cursor.Head, r, nil); err != nil {
+				return r.Result, err
+			}
+			return r.Result, ErrModelUnresolved
 		}
-		return r.Result, ErrModelUnresolved
 	}
 	r.Policy = c.Host.policy()
 	r.MaxSteps, r.MaxCalls = a.MaxSteps, a.MaxCalls

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/TokenDanceLab/agent-sdk-go"
-	"github.com/TokenDanceLab/agent-sdk-go/sessionfile"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TokenDanceLab/agent-sdk-go"
+	"github.com/TokenDanceLab/agent-sdk-go/sessionfile"
 )
 
 // Simulate the distinct remote service and SDK commits. The process exits
@@ -37,6 +38,9 @@ func TestHostedRestart(t *testing.T) {
 			if err := f.Close(); err != nil {
 				t.Fatal(err)
 			}
+			if stage == "preview" {
+				return agents.Step{}, agents.EmitText(ctx, "draft-never-replay")
+			}
 			if err := agents.ReportModel(ctx, agents.ModelReport{RequestID: "provider-record", Usage: &agents.Usage{InputTokens: 17, OutputTokens: 5}}); err != nil {
 				t.Fatal(err)
 			}
@@ -49,14 +53,14 @@ func TestHostedRestart(t *testing.T) {
 			return agents.Step{Text: "finished", Continuation: "restricted-secret"}, nil
 		}}
 		_, err = s.RunWith(t.Context(), a, "ask", agents.Controls{Host: &agents.Host{Stream: func(e agents.StreamEvent) error {
-			if e.Kind == agents.Accepted {
+			if e.Kind == agents.Accepted || (stage == "preview" && e.Kind == agents.Delta) {
 				os.Exit(83)
 			}
 			return nil
 		}}})
 		t.Fatal("missed exit", err)
 	}
-	for _, stage := range []string{"unknown", "confirmed"} {
+	for _, stage := range []string{"preview", "unknown", "confirmed"} {
 		t.Run(stage, func(t *testing.T) {
 			dir := t.TempDir()
 			exe, err := os.Executable()
@@ -94,6 +98,13 @@ func TestHostedRestart(t *testing.T) {
 				t.Fatal("lost intent")
 			}
 			original := p.Result.Attempts[0]
+			if stage == "preview" {
+				err := s.ResolveModel(original.ID, agents.ModelResolution{Status: agents.ModelNotSent})
+				if !errors.Is(err, agents.ErrModelUnresolved) || s.Pending().OpenAttempt != original.ID {
+					t.Fatal("accepted non-delivery after displaying a preview", err)
+				}
+				return
+			}
 			if stage == "unknown" {
 				if _, err := s.Resume(ctx, a, c); !errors.Is(err, agents.ErrModelUnresolved) {
 					t.Fatalf("automatic retry %v", err)

@@ -194,6 +194,11 @@ func (x *execution) prepare(ctx context.Context, n int, continuation any) (Turn,
 			}
 		}
 		changed, err := x.guard(ctx, BeforeModel, n, nil, &t)
+		// A correction queued while the host was projecting or approving
+		// the turn must go through the same checks before the first send.
+		if err == nil && !changed && (h.Project != nil || h.Before != nil) {
+			changed, err = x.take(ctx, n, "")
+		}
 		if err != nil {
 			return Turn{}, err
 		}

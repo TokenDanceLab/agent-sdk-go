@@ -165,8 +165,13 @@ A session without a Host preserves the earlier explicit retry policy.
 A model request repeated after interruption may cost tokens. Automatic
 history summarization belongs to the application and is outside the turn's
 attempt count. Persistent cursors written by v0.4 use format 2. This version
-also reads v1 cursors. Back up a v0.3 file before upgrading if you need to
-use it with an older binary.
+also reads v1 cursors. Keep a backup if you need to reopen a file in v0.3.
+
+A v1 cursor has no model attempt ID. If the last decision is ambiguous,
+enabling a Host on resume returns `ErrModelUnresolved` with an empty
+`OpenAttempt`. Check the provider record before explicitly retrying in
+the original mode or discarding the pending turn. Start the next turn
+with a Host to track each request from dispatch.
 
 ## Protocol adapters
 

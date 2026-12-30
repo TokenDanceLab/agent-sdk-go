@@ -132,7 +132,15 @@ func EmitText(ctx context.Context, text string) error {
 		return nil
 	}
 	return updateModel(ctx, false, func(x *execution, r *Attempt) error {
-		r.Stage = "stream"
+		if r.Stage != "stream" {
+			r.Stage = "stream"
+			// Persist delivery evidence before a preview can reach the host.
+			if x.Policy != 0 {
+				if err := x.save(); err != nil {
+					return err
+				}
+			}
+		}
 		return x.stream(Delta, text)
 	})
 }
@@ -186,13 +194,23 @@ func (a Agent) invoke(ctx context.Context, x *execution, t Turn) (step Step, err
 	return a.Model(context.WithValue(ctx, attemptKey{}, m), t)
 }
 
+// A model name can be known before dispatch. Response metadata, partial
+// counts and streamed text are incompatible with a claim of non-delivery.
+func (r ModelReport) allowsNotSent() bool {
+	return r.RequestID == "" && r.FinishReason == "" && (r.Usage == nil || *r.Usage == (Usage{}))
+}
+
+func (a Attempt) allowsNotSent() bool {
+	return a.Stage == "dispatch" && a.Report.allowsNotSent()
+}
+
 func (x *execution) failAttempt(err error) error {
 	attempt := x.latest()
 	attempt.Canceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 	switch {
 	case x.observerFailed:
 		// Observer errors do not prove anything about network delivery.
-	case errors.Is(err, ErrNotSent) && attempt.Stage == "dispatch" && attempt.Report.RequestID == "" && (attempt.Report.Usage == nil || *attempt.Report.Usage == (Usage{})):
+	case errors.Is(err, ErrNotSent) && attempt.allowsNotSent():
 		attempt.Status = ModelNotSent
 		attempt.Report.Usage = &Usage{}
 	case errors.Is(err, ErrModelFailed):
@@ -226,6 +244,10 @@ func (s *Session) ResolveModel(id string, outcome ModelResolution) error {
 	}
 	m := r.latest()
 	if outcome.Report.RequestID != "" && m.Report.RequestID != "" && outcome.Report.RequestID != m.Report.RequestID {
+		return ErrModelUnresolved
+	}
+	// Check both snapshots before a proposed zero can replace recorded usage.
+	if outcome.Status == ModelNotSent && (!m.allowsNotSent() || !outcome.Report.allowsNotSent()) {
 		return ErrModelUnresolved
 	}
 	if err := m.Report.merge(outcome.Report); err != nil {

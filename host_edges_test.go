@@ -3,8 +3,11 @@ package agents_test
 import (
 	"context"
 	"errors"
-	"github.com/TokenDanceLab/agent-sdk-go"
+	"io"
+	"os"
 	"testing"
+
+	"github.com/TokenDanceLab/agent-sdk-go"
 )
 
 func TestHostLateSteering(t *testing.T) {
@@ -218,6 +221,130 @@ func TestUpgradeUnknownAttempt(t *testing.T) {
 	}
 	r, err := s.Resume(t.Context(), answerAgent("yes"), c)
 	if err != nil || r.Text != "yes" || len(r.Attempts) != 2 || r.Attempts[0].Report.Usage == nil {
+		t.Fatal(r, err)
+	}
+}
+
+func TestSteerDuringModelApproval(t *testing.T) {
+	ch := make(chan string, 1)
+	var approved []string
+	h := &agents.Host{
+		Project: func(_ context.Context, turn agents.Turn) ([]agents.Message, error) {
+			text := turn.Prompt
+			if len(turn.Inputs) > 0 {
+				text = turn.Inputs[0].Text
+			}
+			return []agents.Message{{Role: "user", Content: []agents.Block{{Kind: agents.TextBlock, Text: text}}}}, nil
+		},
+		Before: func(_ context.Context, action agents.Action) (*agents.Correction, error) {
+			if action.Kind == agents.BeforeModel {
+				approved = append(approved, action.Turn.Messages[0].Content[0].Text)
+				if len(approved) == 1 {
+					ch <- "updated"
+				}
+			}
+			return nil, nil
+		},
+	}
+	var sent []string
+	a := agents.Agent{Model: func(_ context.Context, turn agents.Turn) (agents.Step, error) {
+		text := turn.Messages[0].Content[0].Text
+		sent = append(sent, text)
+		return agents.Step{Text: text}, nil
+	}}
+	var s agents.Session
+	r, err := s.RunWith(t.Context(), a, "original", agents.Controls{Steer: ch, Host: h})
+	if err != nil || len(approved) != 2 || approved[0] != "original" || approved[1] != "updated" ||
+		len(sent) != 1 || sent[0] != "updated" || r.Steps != 1 || r.Text != "updated" {
+		t.Fatalf("approved %v, sent %v, result %+v, err %v", approved, sent, r, err)
+	}
+}
+
+func TestNotSentCannotEraseDeliveryEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		saved, proposed agents.ModelReport
+	}{
+		{name: "request", saved: agents.ModelReport{RequestID: "r"}},
+		{name: "usage", saved: agents.ModelReport{Usage: &agents.Usage{InputTokens: 17}}, proposed: agents.ModelReport{Usage: &agents.Usage{}}},
+		{name: "new evidence", proposed: agents.ModelReport{Usage: &agents.Usage{InputTokens: 1}}},
+		{name: "finish", saved: agents.ModelReport{FinishReason: "stop"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := new(faultStore)
+			s, err := agents.OpenSession(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls int
+			a := agents.Agent{Model: func(ctx context.Context, _ agents.Turn) (agents.Step, error) {
+				calls++
+				if err := agents.ReportModel(ctx, tc.saved); err != nil {
+					t.Fatal(err)
+				}
+				return agents.Step{}, io.ErrUnexpectedEOF
+			}}
+			c := agents.Controls{Host: &agents.Host{}}
+			if _, err = s.RunWith(t.Context(), a, "ask", c); !errors.Is(err, agents.ErrModelUnresolved) {
+				t.Fatal(err)
+			}
+			id := s.Pending().OpenAttempt
+			s.Close()
+			s, err = agents.OpenSession(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			original := string(store.cursor)
+			err = s.ResolveModel(id, agents.ModelResolution{Status: agents.ModelNotSent, Report: tc.proposed})
+			if !errors.Is(err, agents.ErrModelUnresolved) || s.Pending().OpenAttempt != id || string(store.cursor) != original {
+				t.Fatalf("conflicting resolution changed the checkpoint: %+v, %v", s.Pending(), err)
+			}
+			if _, err = s.Resume(t.Context(), a, c); !errors.Is(err, agents.ErrModelUnresolved) || calls != 1 {
+				t.Fatal(calls, err)
+			}
+			if err := s.ResolveModel(id, agents.ModelResolution{Status: agents.ModelFailed}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func openV1Session(t *testing.T, path string) *agents.Session {
+	t.Helper()
+	cursor, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := agents.OpenSession(&faultStore{cursor: cursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestInterruptedV1HasNoAttemptToReconcile(t *testing.T) {
+	// Recorded by v0.3.0 on a lost response, with the random RunID replaced.
+	s := openV1Session(t, "testdata/v1-interrupted.json")
+	a := answerAgent("ok")
+	if _, err := s.Resume(t.Context(), a, agents.Controls{Host: &agents.Host{}}); !errors.Is(err, agents.ErrModelUnresolved) {
+		t.Fatalf("upgraded a request with no delivery record: %v", err)
+	}
+	if p := s.Pending(); p == nil || p.OpenAttempt != "" || len(p.Result.Attempts) != 0 {
+		t.Fatalf("invented attempt: %+v", p)
+	}
+	r, err := s.Resume(t.Context(), a, agents.Controls{})
+	if err != nil || r.Text != "ok" || r.Steps != 2 || len(r.Attempts) != 1 {
+		t.Fatal(r, err)
+	}
+}
+
+func TestV1ConfirmedToolDoesNotRunAgain(t *testing.T) {
+	// v0.3.0 stopped immediately after confirming the first tool.
+	s := openV1Session(t, "testdata/v1-receipt.json")
+	r, err := s.Resume(t.Context(), answerAgent("done"), agents.Controls{Host: &agents.Host{}})
+	if err != nil || len(r.Receipts) != 1 || r.Receipts[0].Output != "24" || len(r.Attempts) != 1 || r.Attempts[0].Step != 2 {
 		t.Fatal(r, err)
 	}
 }

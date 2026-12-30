@@ -60,7 +60,9 @@ when the service cannot look up an idempotency key.
 - Submit the verified outcome using `Session.ResolveModel`, then call
   `Resume`. For `ModelConfirmed`, supply the original step and optional report.
   For `ModelNotSent` or `ModelFailed`, supply no step. A later model dispatch
-  gets a new attempt ID within the original budget.
+  gets a new attempt ID within the original budget. A request ID, finish
+  reason, streamed preview, nonzero counts or partial usage rule out
+  `ModelNotSent`. A conflicting resolution leaves the original record open.
 
 Each `Result.Attempts` entry records the step, delivery status, last stage,
 cancellation and report. Nil usage means unknown. A partial snapshot may be
