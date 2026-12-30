@@ -18,11 +18,3 @@ Keep the embedded Go package independent of process management.
   awaiting approval leaves the file unchanged.
 - Test cancellation and end of input with a child process still running.
   Advertise only the capabilities the adapter can demonstrate.
-
-## Recover a turn
-
-Introduce persistent execution only alongside a working recovery example.
-Stop the process before a write, after a write but before its acknowledgement,
-and after a receipt is recorded. Require a restart to identify the original
-operation and to avoid resending an unconfirmed write. Verify that stale
-permissions cannot authorize later calls.

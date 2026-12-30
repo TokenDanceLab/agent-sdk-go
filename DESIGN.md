@@ -178,13 +178,76 @@ each response to 4 MiB. A 90-second HTTP timeout applies per request.
 Use a context deadline for the full run. HTTP errors expose the status
 or a fixed error. Host callbacks are responsible for their own redaction.
 
-## Terminal sessions
+## Session tree and context
 
-The [terminal example](examples/code/) keeps the most recent four completed
-questions and answers in memory, up to 4,096 characters each. It sends
-them as text with the next question. It keeps provider-specific tool
-history inside the current run. Switching models retains that text
-history. Clearing the session drops it and the interrupted question.
+An `agents.Session` keeps a parent ID on each completed turn. `Checkout(id)`
+moves the selected head. A new turn branches from that head and keeps the
+previous branch intact. Head zero is the empty root. Concurrent mutations
+return `ErrBusy`. A caller may inspect committed snapshots during a run.
+
+As in [Pi's session manager](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/coding-agent/src/core/session-manager.ts#L473-L513),
+the latest summary on the selected path covers a prefix of that path.
+Here each cut is between complete runs. A follow-up and the preceding
+answer stay together. The next summarization receives the prior summary
+and newly covered turns. Failed or canceled summaries leave the head
+unchanged. Checking out a node before compaction restores the old view.
+
+`SetWindow` limits UTF-8 bytes of prior conversation text. Reserve additional
+space for tool declarations, the current turn, model instructions, protocol
+overhead and output. Supply a summarizer that fits the remaining budget.
+If the retained turns alone consume the window or the summary does not
+fit, the call returns `ErrWindow`. Compact with fewer retained turns or
+increase the window. No input is silently clipped.
+
+## Durable execution
+
+`sessionfile.Open` owns a local bbolt file until `Close`. Each transaction
+updates the selected head and current checkpoint, optionally appending one
+completed record. Earlier turns stay intact. An uncertain store commit
+disables further writes on that handle. Close it and reopen from disk.
+Choose a private directory per user, project and trusted model destination.
+The file is unencrypted and includes prompts, tool arguments and outputs.
+Credential configuration, callbacks and provider continuations stay in memory.
+
+The [Pi durable harness](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/durable/src/harness/tool.ts#L223-L305)
+records intent before execution. Here the checkpoint covers an entire
+concurrent group. On recovery, the following rules apply.
+
+| Last durable state | Next action |
+| --- | --- |
+| Proposed batch, no intent | Run unstarted calls serially through the current executor and its permission checks. |
+| In flight or unconfirmed | Return `ErrUnresolved` before any model or tool runs. |
+| Confirmed receipts | Continue with the confirmed outputs in request order. |
+| Answer saved | Finish the turn without another model call. |
+
+Use `agents.OperationID(ctx)` in an executor to identify a write at its
+destination. It is the pending run ID, a slash and the exact call ID.
+Check `Pending().Unresolved()` there. Use `Resolve` with the verified
+receipts in order before `Resume`. If all unknown calls had no effect,
+pass those exact calls to `Discard` to close the turn. A new run gets a
+new ID. Business-level idempotency remains the application's responsibility.
+
+A restart retains consumed steps and call IDs. Reattach the agent and the
+current tool selection. The first provider request rebuilds the conversation
+using user and assistant roles plus labeled data for confirmed operations.
+Native continuation resumes with the new response. Past branches and
+opaque provider reasoning do not enter the restored request.
+See the [process interruption tests](sessionfile/file_test.go) and
+[recovery example](examples/recovery/main.go).
+
+## Tools and terminal sessions
+
+Like [Pi's tool selection](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/coding-agent/src/core/agent-session.ts#L1678-L1700),
+a catalog separates registration from activation. Each `With` returns a
+new catalog. Duplicate registration and unknown selections fail atomically.
+Both the provider and the executor use the selected snapshot. Closures
+still share any state the application captured.
+
+The [terminal example](examples/code/) uses one session. Its optional
+journal stores the selected branch across restarts. Automatic compaction
+keeps two complete turns, with a 32 KiB history budget. Manual `/compact`
+can summarize even a single oversized turn. A cleared view selects the
+root and retains the original entries.
 
 The tools read regular Go files up to 32 KiB inside an `os.Root`. They skip
 hidden paths, symlinks, vendor and node_modules directories. Search checks

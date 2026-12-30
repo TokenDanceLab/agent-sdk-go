@@ -1,6 +1,6 @@
 # TokenDance Agent SDK for Go
 
-[简体中文](README.zh-CN.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.2.0) · [Examples](examples/) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
+[简体中文](README.zh-CN.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.3.0) · [Examples](examples/) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
 
 Build AI agents in Go. Register a Go function as a tool. The SDK derives
 its schema, checks the arguments and returns the result to the model.
@@ -32,18 +32,18 @@ demo follows a script to search and read a temporary Go file and run
 `gofmt`. It needs no model or API key.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.2.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.3.0
 ```
 
 ## Build the inventory agent
 
 In a new directory, initialize a module and install
-[the SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.2.0)
+[the SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.3.0)
 with its model adapters. In an existing module, skip the first line.
 
 ```sh
 go mod init example.com/stock
-go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.2.0
+go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.3.0
 ```
 
 This example uses the Responses API. Standard provider charges may apply.
@@ -116,7 +116,7 @@ service, replace the map in `stock` with a query.
 uses a scripted model and prints `paper in stock: 24`.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.2.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.3.0
 ```
 
 ## Connect a model
@@ -135,7 +135,7 @@ Use `providers.Config.OnText` to show text as it arrives. The [streaming example
 uses the same environment variables to check the order.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.2.0 -protocol responses -stream
+go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.3.0 -protocol responses -stream
 ```
 
 Already have a model client? The [core package](example_test.go) uses
@@ -143,8 +143,66 @@ only the Go standard library. Supply an `agents.Model` function that
 returns an answer or a list of tool calls.
 
 ```sh
-go get github.com/TokenDanceLab/agent-sdk-go@v0.2.0
+go get github.com/TokenDanceLab/agent-sdk-go@v0.3.0
 ```
+
+## Keep context across turns
+
+Each `agents.Session` holds a conversation tree. Start with the stock check,
+then ask two independent follow-ups from the same point.
+
+```go
+var chat agents.Session
+if _, err := chat.Run(ctx, agent, "Check the paper inventory."); err != nil {
+    return err
+}
+base := chat.Head()
+if _, err := chat.Run(ctx, agent, "How many packs can ship today?"); err != nil {
+    return err
+}
+if err := chat.Checkout(base); err != nil {
+    return err
+}
+result, err := chat.Run(ctx, agent, "How many more do we need for an order of 30?")
+```
+
+`chat.Context()` returns the history for the current branch. `chat.Entries()`
+returns the original records. Use `Compact` with a summarizer, or set a byte
+budget and a summarizer with `SetWindow`. Compaction changes future requests
+while preserving the originals.
+
+For persistence, install `go get github.com/TokenDanceLab/agent-sdk-go/sessionfile@v0.3.0`.
+Open a private journal with `sessionfile.Open(path)` and call `Close()` when
+finished. It stores conversation text, tool arguments and results. Choose a
+separate protected file for each user and project.
+
+The [offline recovery demo](examples/recovery/main.go) saves a reservation,
+loses its acknowledgement and reopens the session. The application checks
+the original operation before continuing. Only one reservation is written.
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/recovery@v0.3.0
+```
+
+## Choose tools for a task
+
+Each extension can supply a group of typed functions. Combine the groups
+with `Catalog.With`, then select the subset for this agent.
+
+```go
+catalog, err := (providers.Catalog{}).With(inventoryTools, projectTools)
+if err != nil {
+    return err
+}
+active, err := catalog.Select("stock", "search")
+if err != nil {
+    return err
+}
+agent, err := providers.NewAgent(cfg, apiKey, active...)
+```
+
+The model and executor share the selected tool list. An empty selection
+enables no tools. Each handler still checks business permissions.
 
 ## Ask about your project
 
@@ -153,17 +211,27 @@ project you can share. It sends your questions and retrieved source code
 to the configured model.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.2.0 -dir . -protocol responses
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.3.0 -dir . -protocol responses
 ```
 
 Ask “Where is the shipping rule?” and then “Check that file's formatting.”
 The agent can search, read Go files and check formatting without editing
 the project. Type during a response to steer it.
 
-The session keeps the last four exchanges. Use `/model NAME` to switch
-models on the same endpoint, `/clear` to clear context and `/quit` to exit.
-Ctrl+C stops the active request. Within the same session, `/resume` reruns
-the interrupted question.
+Use `-session PATH` to save and reopen a conversation. The default is
+in memory. Restrict tools with `-tools search,read`. Above 32 KiB of
+history text, the assistant asks the current model to summarize older
+turns and keeps the last two. Both automatic and manual summaries make
+an additional model request.
+
+| Command | Action |
+| --- | --- |
+| `/tree`, `/switch ID` | List entries and continue from a selected node |
+| `/compact` | Summarize all visible history on this branch |
+| `/model NAME` | Switch models on the same endpoint |
+| Ctrl+C, `/resume` | Stop a request and later continue from saved progress |
+| `/discard` | Close an interrupted read-only turn |
+| `/clear`, `/quit` | Return to the empty root while preserving branches, or exit |
 
 ## Change course during a run
 
@@ -172,7 +240,7 @@ With `RunWith`, the application can send a correction between tool calls.
 The agent keeps the saved draft and skips publication.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.2.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.3.0
 ```
 
 The [offline example](examples/steer/main.go) uses `Steer` to change the
