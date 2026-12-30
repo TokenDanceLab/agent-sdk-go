@@ -151,6 +151,23 @@ can still propose the same operation. Before a durable write, the host
 should record its own operation ID and use destination-side lookup or
 idempotency. A process exit discards all in-memory state.
 
+## Hosted model decisions
+
+With `Controls.Host`, a session saves a stable attempt ID before calling
+the model. As in [Pi's durable generation loop](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/durable/src/harness/generation.ts#L874-L918),
+observing a response and committing it are separate operations. The decision
+and its usage share one checkpoint before any tool runs. A lost response
+can be reconciled with `ResolveModel`. A restored answer still goes through
+the current commit guard. The [embedding guide](examples/host/README.md)
+covers status, tool approval, media references and streaming.
+
+A session without a Host preserves the earlier explicit retry policy.
+A model request repeated after interruption may cost tokens. Automatic
+history summarization belongs to the application and is outside the turn's
+attempt count. Persistent cursors written by v0.4 use format 2. This version
+also reads v1 cursors. Back up a v0.3 file before upgrading if you need to
+use it with an older binary.
+
 ## Protocol adapters
 
 `providers.New` selects one protocol for the run. The official Go clients
@@ -255,6 +272,13 @@ at most 256 Go files and returns at most 12 matching lines. The format
 check pipes one file into the Go installation's `gofmt` on standard input.
 The model cannot supply a command line. Only share a project with an
 endpoint you trust.
+
+## Editor sessions
+
+[tdagent](cmd/tdagent/README.md) exposes the same turn loop on ACP stdio.
+Each session owns a directory root and keeps its successful exchanges in
+memory. The read-only editor tools share the terminal source reader.
+The interface advertises no cross-process session loading.
 
 ## How to verify
 

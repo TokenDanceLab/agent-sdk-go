@@ -41,6 +41,8 @@ jobs:
       - run: go run ./examples/parallel
       - run: go run ./examples/code
       - run: go run ./examples/recovery
+      - run: go run ./examples/host
+      - run: go build ./cmd/tdagent
       - if: matrix.os == 'ubuntu-24.04'
         name: Check formatting, dependencies, concurrency and vulnerabilities
         shell: bash

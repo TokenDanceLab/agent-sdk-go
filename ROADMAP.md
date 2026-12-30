@@ -1,20 +1,13 @@
 # Roadmap
 
-These are proposed milestones. Each should be useful to an application
-on its own.
+## Reopen an editor session
 
-## Support an editor over ACP
+Enable ACP session loading once a cross-process test can restore a conversation
+only for the original working directory and owner, reject moved or unrelated
+projects and avoid replaying already delivered text.
 
-Offer `tdagent acp` as an optional command that uses the same turn loop.
-Keep the embedded Go package independent of process management.
+## Review edits before writing
 
-- An editor can initialize and disconnect without a model key, a model
-  request or a file write. Only protocol messages go to standard output.
-- A session receives a working directory. Restrict file access to that
-  directory and test symbolic links that lead outside it. Start with
-  read-only tools.
-- Before enabling writes, show the exact proposed operation, support a
-  one-time approval or rejection, and verify that cancellation while
-  awaiting approval leaves the file unchanged.
-- Test cancellation and end of input with a child process still running.
-  Advertise only the capabilities the adapter can demonstrate.
+Show an editor the proposed file changes and require approval for the exact
+operation. Test rejection, cancellation and stale permissions before enabling
+write tools. An interrupted write must remain reconcilable at its destination.

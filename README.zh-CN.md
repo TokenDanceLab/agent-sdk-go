@@ -1,6 +1,6 @@
 # TokenDance Agent SDK for Go
 
-[English](README.md) · [Go API 文档](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.3.0) · [示例](examples/) · [设计说明](DESIGN.md) · [路线图](ROADMAP.md)
+[English](README.md) · [Go API 文档](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.4.0) · [示例](examples/) · [设计说明](DESIGN.md) · [路线图](ROADMAP.md)
 
 用 Go 构建 AI 智能体。把一个 Go 函数注册为工具，SDK 会从参数类型生成工具定义，检查模型传入的参数，并把执行结果交回模型。
 
@@ -29,16 +29,22 @@ fmt.Println(result.Text)
 使用 Go 1.27.5 或更高版本运行[终端助手](examples/code/)。默认演示会创建临时 Go 文件，按预设步骤搜索、读取源码并运行 `gofmt`。无需模型或密钥。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0
+```
+
+**在编辑器里使用。** 安装 [tdagent](cmd/tdagent/README.md)，将客户端的启动命令设为 `tdagent acp`。用 `tdagent acp --offline` 可以离线验证握手、分帧响应和取消。
+
+```sh
+go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.4.0
 ```
 
 ## 写一个库存助手
 
-在空目录中创建 Go 模块，安装 [SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.3.0) 和模型适配器。已有项目可以跳过第一行。
+在空目录中创建 Go 模块，安装 [SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.4.0) 和模型适配器。已有项目可以跳过第一行。
 
 ```sh
 go mod init example.com/stock
-go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.3.0
+go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.4.0
 ```
 
 示例使用 Responses API，可能产生模型调用费用。运行前请设置以下环境变量。
@@ -107,7 +113,7 @@ func main() {
 **没有密钥也可以试。** [离线查询示例](examples/lookup/main.go)用预设流程模拟模型的选择，运行后会输出 `paper in stock: 24`。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.4.0
 ```
 
 ## 接入模型
@@ -123,13 +129,13 @@ go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.3.0
 设置 `providers.Config.OnText` 就能逐段显示模型返回的文字。[流式示例](examples/live/main.go)使用上面的环境变量检查这笔订单。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.3.0 -protocol responses -stream
+go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.4.0 -protocol responses -stream
 ```
 
 如果项目里已经有模型客户端，可以单独安装只依赖 Go 标准库的[核心包](example_test.go)。实现一个 `agents.Model` 函数，让它返回回答或一组工具请求。
 
 ```sh
-go get github.com/TokenDanceLab/agent-sdk-go@v0.3.0
+go get github.com/TokenDanceLab/agent-sdk-go@v0.4.0
 ```
 
 ## 在多个问题之间保留上下文
@@ -153,13 +159,25 @@ result, err := chat.Run(ctx, agent, "还要补多少货才能凑齐 30 包？")
 
 `chat.Context()` 返回当前分支发给模型的历史，`chat.Entries()` 可以查看原始记录。用 `Compact` 手动压缩历史，或用 `SetWindow` 设定字节预算和摘要函数。压缩只改变后续请求，原始记录仍可查看。
 
-需要跨进程恢复时，安装 `go get github.com/TokenDanceLab/agent-sdk-go/sessionfile@v0.3.0`，用 `sessionfile.Open(path)` 打开私有文件，用完调用 `Close()`。文件包含原始对话、工具参数和结果，请为每个项目和用户选择独立的受保护路径。
+需要跨进程恢复时，安装 `go get github.com/TokenDanceLab/agent-sdk-go/sessionfile@v0.4.0`，用 `sessionfile.Open(path)` 打开私有文件，用完调用 `Close()`。文件包含原始对话、工具参数和结果，请为每个项目和用户选择独立的受保护路径。
 
 [离线恢复示例](examples/recovery/main.go)会写入一笔预留记录，模拟回执丢失，再重新打开会话。应用核对原始操作后才继续，最终只有一笔写入。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/recovery@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/recovery@v0.4.0
 ```
+
+## 在应用里接管执行
+
+一笔订单需要审批，写入后又遇到模型响应丢失。应用怎样拿到原来的回答，同时避免重复下单？这个[离线示例](examples/host/README.md)演示了完整过程。
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/host@v0.4.0
+```
+
+为 `Session.RunWith` 和 `Resume` 提供 `Controls.Host`，应用就能在请求模型、调用工具和提交回答前检查权限。遇到无法确认的模型请求，SDK 会停下来，等待应用用原请求 ID 核对。每次请求的状态和用量见 `Result.Attempts`。
+
+`Host.Project` 可以按轮提供文本、图片、文件引用和配对的工具结果。投影内容只用于当前运行。
 
 ## 按需启用工具
 
@@ -184,7 +202,7 @@ agent, err := providers.NewAgent(cfg, apiKey, active...)
 配置好模型后，在允许分享的 Go 项目中运行以下命令。助手会把问题和查到的源代码发给配置的模型。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.3.0 -dir . -protocol responses
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0 -dir . -protocol responses
 ```
 
 试着问“哪个函数决定能否发货？”，再问“检查这个文件的格式”。助手能搜索、读取 Go 文件和检查格式，不会写入项目。回答过程中直接输入新要求就能调整方向。
@@ -205,7 +223,7 @@ go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.3.0 -dir . -protoc
 用户让助手保存并发布草稿，保存后又说“先别发布”。应用可以通过 `RunWith` 在两次工具调用之间传入新要求。助手会保留草稿，跳过发布。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.4.0
 ```
 
 这个[离线示例](examples/steer/main.go)用 `Steer` 修改当前任务，用 `FollowUp` 在回答后追加一条总结请求。应用可以通过 `OnEvent` 显示进度，也可以取消本次运行的上下文来停止任务。

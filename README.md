@@ -1,6 +1,6 @@
 # TokenDance Agent SDK for Go
 
-[简体中文](README.zh-CN.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.3.0) · [Examples](examples/) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
+[简体中文](README.zh-CN.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.4.0) · [Examples](examples/) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
 
 Build AI agents in Go. Register a Go function as a tool. The SDK derives
 its schema, checks the arguments and returns the result to the model.
@@ -32,18 +32,26 @@ demo follows a script to search and read a temporary Go file and run
 `gofmt`. It needs no model or API key.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0
+```
+
+**Use it in an editor.** Install [tdagent](cmd/tdagent/README.md) and
+configure your ACP client to run `tdagent acp`. Try `tdagent acp --offline`
+to test the handshake, streaming and cancellation without credentials.
+
+```sh
+go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.4.0
 ```
 
 ## Build the inventory agent
 
 In a new directory, initialize a module and install
-[the SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.3.0)
+[the SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.4.0)
 with its model adapters. In an existing module, skip the first line.
 
 ```sh
 go mod init example.com/stock
-go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.3.0
+go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.4.0
 ```
 
 This example uses the Responses API. Standard provider charges may apply.
@@ -116,7 +124,7 @@ service, replace the map in `stock` with a query.
 uses a scripted model and prints `paper in stock: 24`.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.4.0
 ```
 
 ## Connect a model
@@ -135,7 +143,7 @@ Use `providers.Config.OnText` to show text as it arrives. The [streaming example
 uses the same environment variables to check the order.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.3.0 -protocol responses -stream
+go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.4.0 -protocol responses -stream
 ```
 
 Already have a model client? The [core package](example_test.go) uses
@@ -143,7 +151,7 @@ only the Go standard library. Supply an `agents.Model` function that
 returns an answer or a list of tool calls.
 
 ```sh
-go get github.com/TokenDanceLab/agent-sdk-go@v0.3.0
+go get github.com/TokenDanceLab/agent-sdk-go@v0.4.0
 ```
 
 ## Keep context across turns
@@ -171,7 +179,7 @@ returns the original records. Use `Compact` with a summarizer, or set a byte
 budget and a summarizer with `SetWindow`. Compaction changes future requests
 while preserving the originals.
 
-For persistence, install `go get github.com/TokenDanceLab/agent-sdk-go/sessionfile@v0.3.0`.
+For persistence, install `go get github.com/TokenDanceLab/agent-sdk-go/sessionfile@v0.4.0`.
 Open a private journal with `sessionfile.Open(path)` and call `Close()` when
 finished. It stores conversation text, tool arguments and results. Choose a
 separate protected file for each user and project.
@@ -181,8 +189,26 @@ loses its acknowledgement and reopens the session. The application checks
 the original operation before continuing. Only one reservation is written.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/recovery@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/recovery@v0.4.0
 ```
+
+## Embed the loop in your application
+
+An order needs approval, then the client loses the model's reply. The
+[offline example](examples/host/README.md) recovers the original answer
+and verifies the order was placed once.
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/host@v0.4.0
+```
+
+Supply `Controls.Host` to `Session.RunWith` and `Resume` to check permission
+before model requests, tool calls and final commits. An unknown model
+outcome pauses the session for reconciliation by request ID. Inspect
+`Result.Attempts` for delivery status and usage.
+
+Use `Host.Project` for per-step text, images, file references and paired
+tool results. The projection stays out of the journal.
 
 ## Choose tools for a task
 
@@ -211,7 +237,7 @@ project you can share. It sends your questions and retrieved source code
 to the configured model.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.3.0 -dir . -protocol responses
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0 -dir . -protocol responses
 ```
 
 Ask “Where is the shipping rule?” and then “Check that file's formatting.”
@@ -240,7 +266,7 @@ With `RunWith`, the application can send a correction between tool calls.
 The agent keeps the saved draft and skips publication.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.3.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.4.0
 ```
 
 The [offline example](examples/steer/main.go) uses `Steer` to change the
