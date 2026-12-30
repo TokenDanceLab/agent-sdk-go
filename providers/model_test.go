@@ -1,4 +1,4 @@
-package chatcompletions_test
+package providers_test
 
 import (
 	"context"
@@ -14,13 +14,14 @@ import (
 	"time"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
-	"github.com/TokenDanceLab/agent-sdk-go/chatcompletions"
+	"github.com/TokenDanceLab/agent-sdk-go/providers"
 )
 
-func config(url string) chatcompletions.Config {
-	return chatcompletions.Config{
-		BaseURL: url + "/v1/", Model: "demo", Instructions: "Read a count.",
-		Tools: []chatcompletions.Tool{{Name: "stock", Parameters: json.RawMessage(`{"type":"object"}`)}},
+func config(url string) providers.Config {
+	return providers.Config{
+		Protocol: providers.ChatCompletions,
+		BaseURL:  url + "/v1/", Model: "demo", Instructions: "Read a count.",
+		Tools: []providers.Tool{{Name: "stock", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}
 }
 
@@ -68,7 +69,7 @@ func TestStockLookup(t *testing.T) {
 							Function struct{ Name, Arguments string }
 						} `json:"tool_calls"`
 					}
-					Tools    []struct{ Function chatcompletions.Tool }
+					Tools    []struct{ Function providers.Tool }
 					Parallel *bool `json:"parallel_tool_calls"`
 					Stream   bool
 				}
@@ -111,7 +112,7 @@ func TestStockLookup(t *testing.T) {
 			if stream {
 				cfg.OnText = func(s string) error { fragments = append(fragments, s); return nil }
 			}
-			model, err := chatcompletions.New(cfg, "test-only")
+			model, err := providers.New(cfg, "test-only")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +165,7 @@ func TestNoDispatchOnInvalidResponse(t *testing.T) {
 			if stream {
 				cfg.OnText = func(string) error { return nil }
 			}
-			m, err := chatcompletions.New(cfg, "")
+			m, err := providers.New(cfg, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +174,7 @@ func TestNoDispatchOnInvalidResponse(t *testing.T) {
 				return "", nil
 			}}
 			got, err := a.Run(context.Background(), "paper")
-			if !errors.Is(err, chatcompletions.ErrResponse) || got.Text != "" || got.Unconfirmed != nil {
+			if !errors.Is(err, providers.ErrResponse) || got.Text != "" || got.Unconfirmed != nil {
 				t.Fatalf("Run = %+v, %v", got, err)
 			}
 		})
@@ -209,7 +210,7 @@ func TestAbortStream(t *testing.T) {
 				}
 				return stop
 			}
-			m, err := chatcompletions.New(cfg, "")
+			m, err := providers.New(cfg, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -236,12 +237,12 @@ func TestNoRedirectOrResponseLeak(t *testing.T) {
 				http.Error(w, "private: "+r.Header.Get("Authorization"), code)
 			}))
 			defer s.Close()
-			m, err := chatcompletions.New(config(s.URL), "test-only")
+			m, err := providers.New(config(s.URL), "test-only")
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, err = m(context.Background(), agents.Turn{Prompt: "query"})
-			if !errors.Is(err, chatcompletions.StatusError(code)) || n.Load() != 1 ||
+			if !errors.Is(err, providers.StatusError(code)) || n.Load() != 1 ||
 				strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "test-only") {
 				t.Fatalf("requests=%d, error=%v", n.Load(), err)
 			}
@@ -251,13 +252,13 @@ func TestNoRedirectOrResponseLeak(t *testing.T) {
 
 func TestConfiguration(t *testing.T) {
 	for _, endpoint := range []string{"", "file:///example", "http://example.org", "https://user@example.org", "https://example.org/?private", "https://example.org/#private"} {
-		if _, err := chatcompletions.New(config(endpoint), ""); !errors.Is(err, chatcompletions.ErrConfig) {
+		if _, err := providers.New(config(endpoint), ""); !errors.Is(err, providers.ErrConfig) {
 			t.Fatal("invalid endpoint accepted")
 		}
 	}
 	cfg := config("https://example.org")
 	cfg.Tools = append(cfg.Tools, cfg.Tools[0])
-	if _, err := chatcompletions.New(cfg, ""); !errors.Is(err, chatcompletions.ErrConfig) {
+	if _, err := providers.New(cfg, ""); !errors.Is(err, providers.ErrConfig) {
 		t.Fatal("duplicate tool accepted")
 	}
 }
@@ -276,7 +277,8 @@ func TestTextOnly(t *testing.T) {
 		io.WriteString(w, answer)
 	}))
 	defer s.Close()
-	model, err := chatcompletions.New(chatcompletions.Config{BaseURL: s.URL, Model: "demo"}, "")
+	model, err := providers.New(providers.Config{
+		Protocol: providers.ChatCompletions, BaseURL: s.URL, Model: "demo"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,12 +293,12 @@ func TestTransportFailure(t *testing.T) {
 		panic(http.ErrAbortHandler)
 	}))
 	defer s.Close()
-	model, err := chatcompletions.New(config(s.URL+"/private-path"), "test-only")
+	model, err := providers.New(config(s.URL+"/private-path"), "test-only")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = model(context.Background(), agents.Turn{})
-	if !errors.Is(err, chatcompletions.ErrTransport) || strings.Contains(err.Error(), "private-path") {
+	if !errors.Is(err, providers.ErrTransport) || strings.Contains(err.Error(), "private-path") {
 		t.Fatalf("unexpected error %v", err)
 	}
 }

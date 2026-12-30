@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  GOTOOLCHAIN: local
+
 permissions:
   contents: read
 
@@ -22,12 +25,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        go: ['1.23.0', oldstable, stable]
+        go: ['1.26.x', '1.27.x']
         include:
           - os: windows-2025
-            go: stable
+            go: '1.27.x'
           - os: macos-15
-            go: stable
+            go: '1.27.x'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,9 +39,11 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache: false
+      - run: go mod download
+      - run: go mod verify
       - run: go test -count=1 ./...
       - run: go run ./examples/lookup
-      - if: matrix.os == 'ubuntu-24.04' && matrix.go == 'stable'
+      - if: matrix.os == 'ubuntu-24.04' && matrix.go == '1.27.x'
         name: Check formatting, dependencies, concurrency and vulnerabilities
         shell: bash
         run: |

@@ -5,8 +5,8 @@
 // Run state stays in memory. If Run returns an error, check Result.Unconfirmed
 // and earlier receipts before retrying any operation.
 //
-// The chatcompletions subpackage provides an optional HTTP adapter. A custom
-// Model can run entirely offline.
+// The providers subpackage connects to Chat Completions, Responses and
+// Messages endpoints. A custom Model can run entirely offline.
 package agents
 
 import (
@@ -48,12 +48,17 @@ type Agent struct {
 type Turn struct {
 	Prompt   string
 	Receipts []Receipt
+	// Continuation is private model state from the preceding confirmed call.
+	// It is scoped to this Run and is never included in Result.
+	Continuation any `json:"-"`
 }
 
 // Step holds either a nonblank final answer or a single tool request.
 type Step struct {
 	Text string
 	Call *Call
+	// Continuation can carry provider-specific items to the next decision.
+	Continuation any `json:"-"`
 }
 
 // Call is a request from the model. The host defines the input format and
@@ -88,12 +93,17 @@ func (a Agent) Run(ctx context.Context, prompt string) (Result, error) {
 	if a.MaxSteps == 0 {
 		a.MaxSteps = 8
 	}
+	var continuation any
 	seen := make(map[string]bool)
 	for remaining := a.MaxSteps; ; remaining-- {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		step, err := a.Model(ctx, Turn{Prompt: prompt, Receipts: slices.Clone(result.Receipts)})
+		step, err := a.Model(ctx, Turn{
+			Prompt:       prompt,
+			Receipts:     slices.Clone(result.Receipts),
+			Continuation: continuation,
+		})
 		if err != nil {
 			return result, err
 		}
@@ -131,6 +141,7 @@ func (a Agent) Run(ctx context.Context, prompt string) (Result, error) {
 			}
 			return result, err
 		}
+		continuation = step.Continuation
 		result.Receipts = append(result.Receipts, Receipt{Call: call, Output: output})
 	}
 }

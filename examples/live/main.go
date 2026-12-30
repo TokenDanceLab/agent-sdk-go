@@ -12,28 +12,30 @@ import (
 	"time"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
-	"github.com/TokenDanceLab/agent-sdk-go/chatcompletions"
+	"github.com/TokenDanceLab/agent-sdk-go/providers"
 )
 
 func main() {
+	protocol := flag.String("protocol", "chat", "chat, responses, or messages")
 	stream := flag.Bool("stream", false, "show each text fragment as it arrives")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *stream); err != nil {
+	if err := run(ctx, providers.Protocol(*protocol), *stream); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, stream bool) error {
+func run(ctx context.Context, protocol providers.Protocol, stream bool) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cfg := chatcompletions.Config{
+	cfg := providers.Config{
+		Protocol:     protocol,
 		BaseURL:      os.Getenv("AGENT_BASE_URL"),
 		Model:        os.Getenv("AGENT_MODEL"),
 		Instructions: "Use the stock tool exactly once to find the quantity. Then answer with the quantity in a short sentence.",
-		Tools: []chatcompletions.Tool{{
+		Tools: []providers.Tool{{
 			Name: "stock", Description: "Look up the available quantity of a product.",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"item":{"type":"string","enum":["paper","ink"]}},"required":["item"],"additionalProperties":false}`),
 		}},
@@ -47,7 +49,7 @@ func run(ctx context.Context, stream bool) error {
 			return err
 		}
 	}
-	model, err := chatcompletions.New(cfg, os.Getenv("AGENT_API_KEY"))
+	model, err := providers.New(cfg, os.Getenv("AGENT_API_KEY"))
 	if err != nil {
 		return err
 	}
