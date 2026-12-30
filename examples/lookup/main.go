@@ -21,7 +21,7 @@ func main() {
 
 func plan(_ context.Context, turn agents.Turn) (agents.Step, error) {
 	if len(turn.Receipts) == 0 {
-		return agents.Step{Call: &agents.Call{ID: "item-1", Name: "stock", Input: turn.Prompt}}, nil
+		return agents.Step{Calls: []agents.Call{{ID: "item-1", Name: "stock", Input: turn.Prompt}}}, nil
 	}
 	receipt := turn.Receipts[0]
 	return agents.Step{Text: receipt.Call.Input + " in stock: " + receipt.Output}, nil

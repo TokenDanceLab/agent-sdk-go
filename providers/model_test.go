@@ -217,7 +217,7 @@ func TestAbortStream(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := m(ctx, agents.Turn{Prompt: "paper"})
-			if !errors.Is(err, want) || count != 1 || got.Text != "" || got.Call != nil {
+			if !errors.Is(err, want) || count != 1 || got.Text != "" || len(got.Calls) != 0 {
 				t.Errorf("fragments=%d, step=%+v, error=%v", count, got, err)
 			}
 			select {

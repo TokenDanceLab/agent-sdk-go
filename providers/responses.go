@@ -19,7 +19,7 @@ func (e endpoint) responses(key string) agents.Model {
 		base.MaxOutputTokens = oa.Int(e.MaxOutputTokens)
 	}
 	if len(e.tools) > 0 {
-		base.ParallelToolCalls = oa.Bool(false)
+		base.ParallelToolCalls = oa.Bool(e.AllowMultipleCalls)
 	}
 	for _, t := range e.tools {
 		base.Tools = append(base.Tools, r.ToolUnionParam{OfFunction: &r.FunctionToolParam{
@@ -28,17 +28,21 @@ func (e endpoint) responses(key string) agents.Model {
 	}
 	return func(ctx context.Context, t agents.Turn) (agents.Step, error) {
 		req := base
-		var input []r.ResponseInputItemUnionParam
-		if len(t.Receipts) == 0 {
-			input = append(input, r.ResponseInputItemParamOfMessage(t.Prompt, "user"))
-		} else {
-			previous, last, err := resume[r.ResponseInputItemUnionParam](t)
-			if err != nil {
-				return agents.Step{}, err
-			}
-			output := r.ResponseInputItemParamOfFunctionCallOutput(last.Output)
-			output.OfFunctionCallOutput.CallID = oa.String(last.Call.ID)
-			input = append(previous, output)
+		var initial []r.ResponseInputItemUnionParam
+		if t.Continuation == nil {
+			initial = append(initial, r.ResponseInputItemParamOfMessage(t.Prompt, "user"))
+		}
+		input, replies, inputs, err := begin(t, initial)
+		if err != nil {
+			return agents.Step{}, err
+		}
+		for _, reply := range replies {
+			output := r.ResponseInputItemParamOfFunctionCallOutput(reply.output)
+			output.OfFunctionCallOutput.CallID = oa.String(reply.id)
+			input = append(input, output)
+		}
+		for _, message := range inputs {
+			input = append(input, r.ResponseInputItemParamOfMessage(message.Text, "user"))
 		}
 		req.Input.OfInputItemList = input
 		var out *r.Response
@@ -76,7 +80,7 @@ func (e endpoint) responses(key string) agents.Model {
 			return agents.Step{}, ErrResponse
 		}
 		var text strings.Builder
-		var call *agents.Call
+		var calls []agents.Call
 		for _, item := range out.Output {
 			if item.Status != "" && item.Status != "completed" {
 				return agents.Step{}, ErrResponse
@@ -96,11 +100,8 @@ func (e endpoint) responses(key string) agents.Model {
 				msg := item.AsMessage().ToParam()
 				next.OfOutputMessage = &msg
 			case "function_call":
-				if call != nil {
-					return agents.Step{}, ErrResponse
-				}
 				f := item.AsFunctionCall()
-				call = &agents.Call{ID: f.CallID, Name: f.Name, Input: f.Arguments}
+				calls = append(calls, agents.Call{ID: f.CallID, Name: f.Name, Input: f.Arguments})
 				p := f.ToParam()
 				next.OfFunctionCall = &p
 			default:
@@ -108,9 +109,6 @@ func (e endpoint) responses(key string) agents.Model {
 			}
 			input = append(input, next)
 		}
-		if call != nil {
-			return agents.Step{Call: call, Continuation: input}, nil
-		}
-		return agents.Step{Text: text.String()}, nil
+		return decision(t, input, text.String(), calls), nil
 	}
 }

@@ -28,7 +28,7 @@ func (e endpoint) messages(key string) agents.Model {
 		base.System = []a.TextBlockParam{{Text: e.Instructions}}
 	}
 	if len(e.tools) > 0 {
-		base.ToolChoice.OfAuto = &a.ToolChoiceAutoParam{DisableParallelToolUse: a.Bool(true)}
+		base.ToolChoice.OfAuto = &a.ToolChoiceAutoParam{DisableParallelToolUse: a.Bool(!e.AllowMultipleCalls)}
 	}
 	for _, t := range e.tools {
 		base.Tools = append(base.Tools, a.ToolUnionParam{OfTool: &a.ToolParam{
@@ -37,15 +37,25 @@ func (e endpoint) messages(key string) agents.Model {
 	}
 	return func(ctx context.Context, t agents.Turn) (agents.Step, error) {
 		req := base
-		if len(t.Receipts) == 0 {
-			req.Messages = []a.MessageParam{a.NewUserMessage(a.NewTextBlock(t.Prompt))}
-		} else {
-			history, last, err := resume[a.MessageParam](t)
-			if err != nil {
-				return agents.Step{}, err
-			}
-			req.Messages = append(history, a.NewUserMessage(a.NewToolResultBlock(last.Call.ID, last.Output, false)))
+		var initial []a.MessageParam
+		if t.Continuation == nil {
+			initial = []a.MessageParam{a.NewUserMessage(a.NewTextBlock(t.Prompt))}
 		}
+		messages, replies, inputs, err := begin(t, initial)
+		if err != nil {
+			return agents.Step{}, err
+		}
+		var blocks []a.ContentBlockParamUnion
+		for _, reply := range replies {
+			blocks = append(blocks, a.NewToolResultBlock(reply.id, reply.output, reply.skipped))
+		}
+		for _, input := range inputs {
+			blocks = append(blocks, a.NewTextBlock(input.Text))
+		}
+		if len(blocks) > 0 {
+			messages = append(messages, a.NewUserMessage(blocks...))
+		}
+		req.Messages = messages
 		var msg *a.Message
 		if e.OnText == nil {
 			res, err := service.New(ctx, req)
@@ -112,26 +122,20 @@ func (e endpoint) messages(key string) agents.Model {
 			return agents.Step{}, ErrResponse
 		}
 		var text strings.Builder
-		var call *agents.Call
+		var calls []agents.Call
 		for _, block := range msg.Content {
 			switch block.Type {
 			case "text":
 				text.WriteString(block.Text)
 			case "thinking", "redacted_thinking": // Preserved for the next decision only.
 			case "tool_use":
-				if call != nil {
-					return agents.Step{}, ErrResponse
-				}
-				call = &agents.Call{ID: block.ID, Name: block.Name, Input: string(block.Input)}
+				calls = append(calls, agents.Call{ID: block.ID, Name: block.Name, Input: string(block.Input)})
 			default:
 				return agents.Step{}, ErrResponse
 			}
 		}
-		if msg.StopReason == "tool_use" && call != nil {
-			return agents.Step{Call: call, Continuation: append(req.Messages, msg.ToParam())}, nil
-		}
-		if msg.StopReason == "end_turn" && call == nil {
-			return agents.Step{Text: text.String()}, nil
+		if (msg.StopReason == "tool_use" && len(calls) > 0) || (msg.StopReason == "end_turn" && len(calls) == 0) {
+			return decision(t, append(req.Messages, msg.ToParam()), text.String(), calls), nil
 		}
 		return agents.Step{}, ErrResponse
 	}

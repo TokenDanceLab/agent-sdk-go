@@ -15,7 +15,7 @@ func (e endpoint) chat(key string) agents.Model {
 		base.MaxCompletionTokens = oa.Int(e.MaxOutputTokens)
 	}
 	if len(e.tools) > 0 {
-		base.ParallelToolCalls = oa.Bool(false)
+		base.ParallelToolCalls = oa.Bool(e.AllowMultipleCalls)
 	}
 	for _, t := range e.tools {
 		base.Tools = append(base.Tools, oa.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
@@ -24,18 +24,24 @@ func (e endpoint) chat(key string) agents.Model {
 	}
 	return func(ctx context.Context, t agents.Turn) (agents.Step, error) {
 		req := base
-		if len(t.Receipts) == 0 {
+		var initial []oa.ChatCompletionMessageParamUnion
+		if t.Continuation == nil {
 			if e.Instructions != "" {
-				req.Messages = append(req.Messages, oa.SystemMessage(e.Instructions))
+				initial = append(initial, oa.SystemMessage(e.Instructions))
 			}
-			req.Messages = append(req.Messages, oa.UserMessage(t.Prompt))
-		} else {
-			history, last, err := resume[oa.ChatCompletionMessageParamUnion](t)
-			if err != nil {
-				return agents.Step{}, err
-			}
-			req.Messages = append(history, oa.ToolMessage(last.Output, last.Call.ID))
+			initial = append(initial, oa.UserMessage(t.Prompt))
 		}
+		messages, replies, inputs, err := begin(t, initial)
+		if err != nil {
+			return agents.Step{}, err
+		}
+		for _, reply := range replies {
+			messages = append(messages, oa.ToolMessage(reply.output, reply.id))
+		}
+		for _, input := range inputs {
+			messages = append(messages, oa.UserMessage(input.Text))
+		}
+		req.Messages = messages
 		var result *oa.ChatCompletion
 		if e.OnText == nil {
 			r, err := service.New(ctx, req)
@@ -58,7 +64,12 @@ func (e endpoint) chat(key string) agents.Model {
 				}
 				choice := chunk.Choices[0]
 				calls := choice.Delta.ToolCalls
-				if len(calls) > 1 || (len(calls) == 1 && calls[0].Index != 0) || !acc.AddChunk(chunk) {
+				for _, delta := range calls {
+					if delta.Index < 0 || (!e.AllowMultipleCalls && delta.Index != 0) {
+						return agents.Step{}, ErrResponse
+					}
+				}
+				if (!e.AllowMultipleCalls && len(calls) > 1) || !acc.AddChunk(chunk) {
 					return agents.Step{}, ErrResponse
 				}
 				if err := e.emit(ctx, choice.Delta.Content); err != nil {
@@ -83,18 +94,21 @@ func (e endpoint) chat(key string) agents.Model {
 			return agents.Step{}, ErrResponse
 		}
 		if c.FinishReason == "stop" && len(m.ToolCalls) == 0 {
-			return agents.Step{Text: m.Content}, nil
+			return decision(t, append(req.Messages, m.ToParam()), m.Content, nil), nil
 		}
 		// A tool request can carry an assistant preamble. Retain it in the
 		// provider history and let only a later stop decision supply final text.
-		if c.FinishReason != "tool_calls" || len(m.ToolCalls) != 1 || m.ToolCalls[0].Type != "function" ||
+		if c.FinishReason != "tool_calls" || len(m.ToolCalls) == 0 ||
 			(m.Content != "" && m.Role != "assistant") {
 			return agents.Step{}, ErrResponse
 		}
-		call := m.ToolCalls[0]
-		return agents.Step{
-			Call:         &agents.Call{ID: call.ID, Name: call.Function.Name, Input: call.Function.Arguments},
-			Continuation: append(req.Messages, m.ToParam()),
-		}, nil
+		calls := make([]agents.Call, 0, len(m.ToolCalls))
+		for _, call := range m.ToolCalls {
+			if call.Type != "function" {
+				return agents.Step{}, ErrResponse
+			}
+			calls = append(calls, agents.Call{ID: call.ID, Name: call.Function.Name, Input: call.Function.Arguments})
+		}
+		return decision(t, append(req.Messages, m.ToParam()), "", calls), nil
 	}
 }

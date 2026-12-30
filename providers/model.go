@@ -54,6 +54,9 @@ type Config struct {
 	Model        string
 	Instructions string
 	Tools        []Tool
+	// AllowMultipleCalls lets the provider propose more than one tool in a
+	// decision. The agent still executes the batch in order.
+	AllowMultipleCalls bool
 	// MaxOutputTokens sets the output budget. Zero uses the provider default
 	// for OpenAI protocols and 1024 tokens for Messages.
 	MaxOutputTokens int64
@@ -119,12 +122,16 @@ func New(cfg Config, key string) (agents.Model, error) {
 		if err != nil {
 			return agents.Step{}, err
 		}
-		if c := step.Call; c != nil {
+		if len(step.Calls) > 1 && !e.AllowMultipleCalls {
+			return agents.Step{}, ErrResponse
+		}
+		for _, c := range step.Calls {
 			b := bytes.TrimSpace([]byte(c.Input))
 			if !seen[c.Name] || strings.TrimSpace(c.ID) == "" || len(b) == 0 || b[0] != '{' || !json.Valid(b) {
 				return agents.Step{}, ErrResponse
 			}
-		} else if strings.TrimSpace(step.Text) == "" {
+		}
+		if len(step.Calls) == 0 && strings.TrimSpace(step.Text) == "" {
 			return agents.Step{}, ErrResponse
 		}
 		return step, nil
@@ -141,11 +148,62 @@ func (e endpoint) emit(ctx context.Context, text string) error {
 	return nil
 }
 
-// A continuation belongs to one Run and never to the shared provider client.
-func resume[T any](t agents.Turn) ([]T, agents.Receipt, error) {
-	history, ok := t.Continuation.([]T)
-	if !ok || len(t.Receipts) == 0 {
-		return nil, agents.Receipt{}, ErrResponse
+// history retains provider-owned messages and the offsets already present
+// in them. Only an approved tool result or a steering skip can close a call.
+type history[T any] struct {
+	items            []T
+	calls            []agents.Call
+	receipts, inputs int
+}
+
+func decision[T any](t agents.Turn, items []T, text string, calls []agents.Call) agents.Step {
+	state := history[T]{items: items, calls: calls, receipts: len(t.Receipts), inputs: len(t.Inputs)}
+	if len(calls) > 0 {
+		text = ""
 	}
-	return history, t.Receipts[len(t.Receipts)-1], nil
+	return agents.Step{Text: text, Calls: calls, Continuation: state}
+}
+
+type toolReply struct {
+	id, output string
+	skipped    bool
+}
+
+// begin restores an assistant message exactly once, appends the matching
+// tool results in order, then supplies any newly accepted user messages.
+func begin[T any](t agents.Turn, initial []T) ([]T, []toolReply, []agents.Input, error) {
+	if t.Continuation == nil {
+		if len(t.Receipts) != 0 {
+			return nil, nil, nil, ErrResponse
+		}
+		return initial, nil, t.Inputs, nil
+	}
+	prev, ok := t.Continuation.(history[T])
+	if !ok || prev.receipts > len(t.Receipts) || prev.inputs > len(t.Inputs) {
+		return nil, nil, nil, ErrResponse
+	}
+	confirmed := t.Receipts[prev.receipts:]
+	inputs := t.Inputs[prev.inputs:]
+	if len(confirmed) > len(prev.calls) {
+		return nil, nil, nil, ErrResponse
+	}
+	replies := make([]toolReply, 0, len(prev.calls))
+	for i, c := range prev.calls {
+		reply := toolReply{id: c.ID}
+		if i < len(confirmed) {
+			if confirmed[i].Call != c {
+				return nil, nil, nil, ErrResponse
+			}
+			reply.output = confirmed[i].Output
+		} else {
+			if len(inputs) == 0 || inputs[0].AfterAnswer != "" {
+				return nil, nil, nil, ErrResponse
+			}
+			// Keep protocol history paired without inventing a confirmed receipt.
+			reply.skipped = true
+			reply.output = `{"status":"skipped","reason":"user_correction"}`
+		}
+		replies = append(replies, reply)
+	}
+	return prev.items[:len(prev.items):len(prev.items)], replies, inputs, nil
 }

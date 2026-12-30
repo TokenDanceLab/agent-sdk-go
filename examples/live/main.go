@@ -53,17 +53,9 @@ func run(ctx context.Context, protocol providers.Protocol, stream bool) error {
 	if err != nil {
 		return err
 	}
-	requests := 0
-	a := agents.Agent{
-		Model: func(ctx context.Context, t agents.Turn) (agents.Step, error) {
-			requests++
-			return model(ctx, t)
-		},
-		Execute:  lookup,
-		MaxSteps: 3,
-	}
+	a := agents.Agent{Model: model, Execute: lookup, MaxSteps: 3}
 	result, err := a.Run(ctx, "How many units of paper are in stock?")
-	fmt.Printf("Model requests: %d. Confirmed tool calls: %d.\n", requests, len(result.Receipts))
+	fmt.Printf("Model requests: %d. Confirmed tool calls: %d.\n", result.Steps, len(result.Receipts))
 	if err != nil {
 		return err
 	}

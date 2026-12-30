@@ -12,7 +12,7 @@ import (
 )
 
 func request(id string) agents.Step {
-	return agents.Step{Call: &agents.Call{ID: id, Name: "reserve", Input: "desk"}}
+	return agents.Step{Calls: []agents.Call{{ID: id, Name: "reserve", Input: "desk"}}}
 }
 
 func TestRunKeepsOrderedReceiptsAndIsolatesSnapshots(t *testing.T) {
@@ -37,9 +37,9 @@ func TestRunKeepsOrderedReceiptsAndIsolatesSnapshots(t *testing.T) {
 		},
 	}
 	got, err := a.Run(context.Background(), "book")
-	want := agents.Result{Text: "ticket-a, ticket-b", Receipts: []agents.Receipt{
-		{Call: *request("a").Call, Output: "ticket-a"},
-		{Call: *request("b").Call, Output: "ticket-b"},
+	want := agents.Result{Steps: 3, Text: "ticket-a, ticket-b", Receipts: []agents.Receipt{
+		{Call: request("a").Calls[0], Output: "ticket-a"},
+		{Call: request("b").Calls[0], Output: "ticket-b"},
 	}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Run = %+v, %v", got, err)
@@ -55,8 +55,8 @@ func TestRefuseBeforeDispatch(t *testing.T) {
 	}{
 		{"empty", agents.Step{}, 0, agents.ErrInvalidStep},
 		{"missing ID", request(" "), 0, agents.ErrInvalidStep},
-		{"missing name", agents.Step{Call: &agents.Call{ID: "a"}}, 0, agents.ErrInvalidStep},
-		{"mixed", agents.Step{Text: "answer", Call: request("a").Call}, 0, agents.ErrInvalidStep},
+		{"missing name", agents.Step{Calls: []agents.Call{{ID: "a"}}}, 0, agents.ErrInvalidStep},
+		{"mixed", agents.Step{Text: "answer", Calls: request("a").Calls}, 0, agents.ErrInvalidStep},
 		{"no follow-up", request("a"), 1, agents.ErrStepLimit},
 		{"negative limit", request("a"), -1, agents.ErrConfig},
 	} {
@@ -99,7 +99,7 @@ func TestRepeatedIDCannotDispatchTwice(t *testing.T) {
 		Model: func(_ context.Context, turn agents.Turn) (agents.Step, error) {
 			s := request("same")
 			if len(turn.Receipts) > 0 {
-				s.Call.Input = "chair"
+				s.Calls[0].Input = "chair"
 			}
 			return s, nil
 		},
@@ -186,7 +186,7 @@ func TestParallelRunsDoNotShareIDsOrHistory(t *testing.T) {
 				return agents.Step{Text: t.Receipts[0].Output}, nil
 			}
 			step := request("shared")
-			step.Call.Input = t.Prompt
+			step.Calls[0].Input = t.Prompt
 			return step, nil
 		},
 		Execute: func(_ context.Context, c agents.Call) (string, error) { return c.Input, nil },

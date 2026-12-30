@@ -15,7 +15,7 @@ func BenchmarkRun(b *testing.B) {
 		b.Run(fmt.Sprintf("calls=%d", calls), func(b *testing.B) {
 			steps := make([]agents.Step, calls+1)
 			for i := range calls {
-				steps[i] = agents.Step{Call: &agents.Call{ID: strconv.Itoa(i), Name: "stock", Input: "paper"}}
+				steps[i] = agents.Step{Calls: []agents.Call{{ID: strconv.Itoa(i), Name: "stock", Input: "paper"}}}
 			}
 			steps[calls] = agents.Step{Text: "done"}
 			a := agents.Agent{

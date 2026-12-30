@@ -21,7 +21,7 @@ func TestApprovedWrite(t *testing.T) {
 			defer cancel()
 			model := func(_ context.Context, turn agents.Turn) (agents.Step, error) {
 				if len(turn.Receipts) == 0 {
-					return agents.Step{Call: &agents.Call{ID: "a", Name: "save", Input: "one"}}, nil
+					return agents.Step{Calls: []agents.Call{{ID: "a", Name: "save", Input: "one"}}}, nil
 				}
 				return agents.Step{Text: turn.Receipts[0].Output}, nil
 			}
