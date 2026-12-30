@@ -2,16 +2,18 @@
 
 [简体中文](README.zh-CN.md) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
 
-Run a model and tools inside a Go application. The SDK uses only the standard
-library. You supply a model and choose which actions the application can take.
+Run a model and tools inside a Go application. The `agents` package uses
+the standard library. The optional `providers` package adapts the official
+OpenAI and Anthropic Go clients to the same tool loop.
 
-**What if a tool saves a file and then loses the reply?** The run stops. The
-result includes earlier receipts and identifies the call to investigate.
-Your application can check the destination before it decides to retry.
+**What if a tool saves a file and then loses the reply?** The run stops.
+The result includes earlier receipts and identifies the call to investigate.
+Your application can check the destination before deciding whether to retry.
 
-## Try it offline
+## Start without a model
 
-With Go 1.23 or later, run these commands from the repository root.
+The development toolchain is Go 1.27.5. The module supports Go 1.26 and later.
+Run these commands from a checkout with a Go toolchain installed.
 
 ```sh
 go run ./examples/lookup
@@ -19,72 +21,73 @@ go test -v -run '^TestApprovedWrite$' .
 ```
 
 The [stock example](examples/lookup/main.go) prints `paper in stock: 24`
-using a scripted model. The [write tests](approval_test.go) use real files
-in temporary directories. They cover approval, denial, cancellation and a
-lost reply. Both commands run without a network connection or an account.
-
-## Connect a model
-
-The [live example](examples/live/main.go) asks a model to look up a stock
-count. Use a Chat Completions endpoint that supports function calls. For
-a local server on port 8080, set its served model name and run either mode.
-
-```sh
-export AGENT_BASE_URL=http://127.0.0.1:8080/v1
-export AGENT_MODEL=your-model
-go run ./examples/live
-go run ./examples/live -stream
-```
-
-For a hosted endpoint, use HTTPS and supply `AGENT_API_KEY` through your
-secret manager. The example sends a sample prompt, a tool definition, and
-the lookup result to the configured endpoint. Provider charges may apply.
-A successful lookup normally takes two model requests and one tool call.
-The example reports an error if the model skips the lookup or returns the
-wrong item.
+using a scripted decision. The [write tests](approval_test.go) use real
+files in temporary directories. Neither command loads a model or needs
+provider credentials.
 
 ## Embed a turn
 
-The root package is `agents`. In an application that already supplies
-`model` and `lookup`, one run looks like this.
+Import `github.com/TokenDanceLab/agent-sdk-go` as `agents`. Your application
+supplies two functions. `Model` proposes text or one tool call. `Execute`
+checks permission and performs the operation. Leave it unset to deny all
+tools.
 
 ```go
 a := agents.Agent{Model: model, Execute: lookup, MaxSteps: 4}
 result, err := a.Run(ctx, "paper")
 if err != nil {
-    // Inspect result.Unconfirmed and result.Receipts before any retry.
+    // Check result.Unconfirmed and result.Receipts before retrying.
     return err
 }
 fmt.Println(result.Text)
 ```
 
-See the [complete Go examples](example_test.go) and the
-[HTTP adapter example](chatcompletions/example_test.go). To try a local
-checkout from a separate Go module, substitute the path to your copy.
+See the [runnable examples](example_test.go) for complete functions.
+`MaxSteps` counts model decisions, including the answer, and defaults to
+eight. A run keeps its state in memory. Duplicate IDs are rejected within
+that run only. [Design](DESIGN.md) explains how to handle cancellation
+and uncertain writes.
+
+## Choose a protocol
+
+Set `providers.Config.Protocol` explicitly. The adapter sends each request
+to one endpoint. It never retries a tool call on another protocol.
+
+| Protocol | Go constant | Example flag | Endpoint |
+| --- | --- | --- | --- |
+| Chat Completions | `providers.ChatCompletions` | `chat` | `/v1/chat/completions` |
+| OpenAI Responses | `providers.Responses` | `responses` | `/v1/responses` |
+| Anthropic Messages | `providers.Messages` | `messages` | `/v1/messages` |
+
+All three support text, streaming text, and one function call per decision.
+The [adapter example](providers/example_test.go) uses an HTTP test fixture.
+The [live example](examples/live/main.go) sends a sample stock question,
+tool schema and lookup result to a hosted model. It can incur charges.
+
+To run it, set `AGENT_BASE_URL` to a trusted HTTPS base URL including
+`/v1` and `AGENT_MODEL` to the served model name. Supply `AGENT_API_KEY`
+through your secret manager. Choose **one** matching protocol.
+
+```sh
+go run ./examples/live -protocol responses -stream
+```
+
+The example reports model requests and confirmed tool calls separately.
+Only a successful return confirms the final answer. Streamed fragments
+are provisional.
+
+## Development
+
+To use a sibling checkout before publication, run these commands inside
+the consuming Go module.
 
 ```sh
 go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go
 go get github.com/TokenDanceLab/agent-sdk-go@v0.0.0
 ```
 
-`Model` returns text or one tool request at a time. `Execute` decides whether
-to act. Omit it to deny all calls. `MaxSteps` counts model decisions,
-including the answer, and defaults to eight. Cancellation is cooperative.
-
-### Handling failures
-
-| Observation | Next action |
-| --- | --- |
-| `err == nil` | Read `result.Text` and the confirmed receipts. |
-| `result.Unconfirmed != nil` | Look up that operation at its destination before retrying. |
-| Other error | Check earlier receipts. A cancelled run may already have completed a write. |
-
-A run keeps its history in memory. Duplicate call IDs are rejected within
-that run only. For durable writes, use a host-owned operation ID and keep
-a durable record. [Design and constraints](DESIGN.md) covers the model
-protocol, permissions, and cancellation.
-
-## Development
+Run the following checks from this repository. Go may download dependencies
+on the first run. The tests use fixtures and never contact a model provider.
 
 ```sh
 go test ./...
@@ -93,14 +96,9 @@ go test -race ./...
 go test -run '^$' -bench BenchmarkRun -benchmem .
 ```
 
-The benchmark measures loop overhead with scripted decisions and no I/O.
-For a change in behavior, include a reproducible test using the exported
-interface. Keep prompts, keys, endpoint details and customer data out of
-issues, logs and test fixtures. Report vulnerabilities privately through
-the repository's Security tab or the organization's
-[security policy](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md).
+The benchmark isolates the loop from network and disk I/O. For behavior
+changes, add a test using the exported interface. Keep credentials, private
+prompts and customer data out of issues, logs and fixtures. Report security
+concerns privately through the [organization's security policy](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md).
 
-The interface is experimental and may change before v1. Use a maintained Go
-toolchain for deployment. The minimum version is a compatibility target.
-
-[Apache License 2.0](LICENSE)
+The interface is experimental and may change before v1. [Apache License 2.0](LICENSE).
