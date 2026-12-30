@@ -6,10 +6,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"runtime"
-	"time"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
+	"github.com/TokenDanceLab/agent-sdk-go/internal/sessiondb"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -24,33 +23,10 @@ type store struct{ *bolt.DB }
 // Open creates a private file or reopens an existing session. It holds an
 // exclusive lock until Close. Use a trusted directory on a local filesystem.
 func Open(path string) (*agents.Session, error) {
-	info, err := os.Lstat(path)
-	fresh := errors.Is(err, os.ErrNotExist)
-	if err != nil && !fresh {
-		return nil, err
-	}
-	if !fresh && (!info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0)) {
-		return nil, bad
-	}
-	opts := &bolt.Options{Timeout: 250 * time.Millisecond, NoFreelistSync: true}
-	opts.OpenFile = func(name string, flags int, mode os.FileMode) (*os.File, error) {
-		if fresh {
-			return os.OpenFile(name, flags|os.O_EXCL, mode)
-		}
-		f, err := os.OpenFile(name, flags&^os.O_CREATE, mode)
-		if err != nil {
-			return nil, err
-		}
-		if st, err := f.Stat(); err != nil || st.Size() == 0 || !os.SameFile(info, st) {
-			return nil, errors.Join(bad, f.Close())
-		}
-		return f, nil
-	}
-	db, err := bolt.Open(path, 0600, opts)
+	db, fresh, err := sessiondb.Open(path, os.O_CREATE)
 	if err != nil {
 		return nil, err
 	}
-	db.NoFreelistSync = false
 	if fresh {
 		err = db.Update(func(tx *bolt.Tx) error { _, err := tx.CreateBucket(root); return err })
 		if err != nil {
