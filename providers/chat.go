@@ -85,7 +85,10 @@ func (e endpoint) chat(key string) agents.Model {
 		if c.FinishReason == "stop" && len(m.ToolCalls) == 0 {
 			return agents.Step{Text: m.Content}, nil
 		}
-		if c.FinishReason != "tool_calls" || m.Content != "" || len(m.ToolCalls) != 1 || m.ToolCalls[0].Type != "function" {
+		// A tool request can carry an assistant preamble. Retain it in the
+		// provider history and let only a later stop decision supply final text.
+		if c.FinishReason != "tool_calls" || len(m.ToolCalls) != 1 || m.ToolCalls[0].Type != "function" ||
+			(m.Content != "" && m.Role != "assistant") {
 			return agents.Step{}, ErrResponse
 		}
 		call := m.ToolCalls[0]

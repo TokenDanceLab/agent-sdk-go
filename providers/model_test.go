@@ -134,18 +134,20 @@ func TestStockLookup(t *testing.T) {
 
 func TestNoDispatchOnInvalidResponse(t *testing.T) {
 	for name, body := range map[string]string{
-		"empty":          "{}",
-		"incomplete":     request[:len(request)-4],
-		"invalid input":  strings.Replace(request, `{\"item\":\"paper\"}`, "[1]", 1),
-		"unsupported":    strings.Replace(request, "stock", "write", 1),
-		"two calls":      strings.Replace(request, call, call+","+call, 1),
-		"mixed":          strings.Replace(request, `"role":"assistant"`, `"content":"hello"`, 1),
-		"wrong finish":   strings.Replace(request, `:"tool_calls"`, `:"length"`, 1),
-		"over size":      request + strings.Repeat(" ", 4<<20),
-		"missing done":   strings.Split(streamCall, "data: [DONE]")[0],
-		"missing finish": strings.Replace(streamCall, `"finish_reason":"tool_calls"`, `"finish_reason":null`, 1),
-		"two indices":    strings.Replace(streamCall, `"index":0`, `"index":1`, 1),
-		"stream error":   strings.Replace(streamCall, "data: [DONE]", `data: {"error":{"message":"test-only"}}`, 1),
+		"empty":                       "{}",
+		"incomplete":                  request[:len(request)-4],
+		"invalid input":               strings.Replace(request, `{\"item\":\"paper\"}`, "[1]", 1),
+		"unsupported":                 strings.Replace(request, "stock", "write", 1),
+		"two calls":                   strings.Replace(request, call, call+","+call, 1),
+		"unattributed preamble":       strings.Replace(request, `"role":"assistant"`, `"content":"hello"`, 1),
+		"wrong finish":                strings.Replace(request, `:"tool_calls"`, `:"length"`, 1),
+		"stop with a call":            strings.Replace(request, `:"tool_calls"`, `:"stop"`, 1),
+		"truncated preamble and call": strings.Replace(strings.Replace(request, `"role":"assistant"`, `"role":"assistant","content":"Checking stock"`, 1), `:"tool_calls"`, `:"length"`, 1),
+		"over size":                   request + strings.Repeat(" ", 4<<20),
+		"missing done":                strings.Split(streamCall, "data: [DONE]")[0],
+		"missing finish":              strings.Replace(streamCall, `"finish_reason":"tool_calls"`, `"finish_reason":null`, 1),
+		"two indices":                 strings.Replace(streamCall, `"index":0`, `"index":1`, 1),
+		"stream error":                strings.Replace(streamCall, "data: [DONE]", `data: {"error":{"message":"test-only"}}`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			stream := strings.HasPrefix(body, ":")
