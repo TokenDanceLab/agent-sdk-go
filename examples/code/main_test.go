@@ -176,8 +176,8 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
 			}
 			requestMu.Lock()
 			defer requestMu.Unlock()
-			if len(requests) != 2 || len(s.history) == 0 || strings.Count(buf.String(), "second answer") != 1 {
-				t.Fatalf("requests=%d history=%v out=%s", len(requests), s.history, buf.String())
+			if len(requests) != 2 || len(s.thread.Context().Exchanges) == 0 || strings.Count(buf.String(), "second answer") != 1 {
+				t.Fatalf("requests=%d history=%v out=%s", len(requests), s.thread.Context().Exchanges, buf.String())
 			}
 			var r struct {
 				Model string
@@ -193,14 +193,52 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
 					t.Error(input)
 				}
 			case "cancel":
-				if !strings.Contains(input, "check source") || s.interrupted != "" || len(s.history) != 1 {
+				if !strings.Contains(input, "check source") || s.thread.Pending() != nil || len(s.thread.Context().Exchanges) != 1 {
 					t.Error(input)
 				}
 			case "model":
-				if r.Model != "second-model" || !strings.Contains(input, "first answer") || !strings.Contains(input, "what else") || len(s.history) != 2 {
+				if r.Model != "second-model" || !strings.Contains(input, "first answer") || !strings.Contains(input, "what else") || len(s.thread.Context().Exchanges) != 2 {
 					t.Error(input)
 				}
 			}
 		})
+	}
+}
+
+func TestBranchCommands(t *testing.T) {
+	var summaries atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), "private-answer") || !strings.Contains(string(b), "public-answer") {
+			t.Error("wrong summary context")
+		}
+		summaries.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"short"}]}]}`)
+	}))
+	defer srv.Close()
+	var out bytes.Buffer
+	s := session{thread: new(agents.Session), out: &out, cfg: providers.Config{Protocol: providers.Responses, Model: "fixture", BaseURL: srv.URL + "/v1"}}
+	a := agents.Agent{Model: func(_ context.Context, t agents.Turn) (agents.Step, error) {
+		return agents.Step{Text: t.Prompt + "-answer" + strings.Repeat("x", 33000)}, nil
+	}}
+	for _, q := range []string{"public", "private"} {
+		if _, err := s.thread.Run(t.Context(), a, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []string{"/switch 1", "/compact", "/tree"} {
+		if err := s.command(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.thread.Context().Summary != "short" || summaries.Load() != 1 || !strings.Contains(out.String(), "* 3 <- 1") {
+		t.Fatalf("wrong head: %s", out.String())
+	}
+	if err := s.command("/clear"); err != nil || s.thread.Head() != 0 || len(s.thread.Entries()) != 3 {
+		t.Fatal("clear lost history", err)
+	}
+	if err := s.command("/switch 2"); err != nil || len(s.thread.Context().Exchanges) != 2 {
+		t.Fatal(err)
 	}
 }

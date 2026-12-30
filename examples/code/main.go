@@ -15,19 +15,22 @@ import (
 
 	"github.com/TokenDanceLab/agent-sdk-go"
 	"github.com/TokenDanceLab/agent-sdk-go/providers"
+	"github.com/TokenDanceLab/agent-sdk-go/sessionfile"
 )
 
 func main() {
 	dir := flag.String("dir", "", "Go project to share with the configured model. Omit to run the offline demo.")
 	protocol := flag.String("protocol", "responses", "responses, chat, or messages")
+	journal := flag.String("session", "", "private journal for this project and endpoint (default: in memory)")
+	tools := flag.String("tools", "search,read,gofmt", "comma-separated tools to enable")
 	flag.Parse()
-	if err := start(*dir, providers.Protocol(*protocol)); err != nil {
+	if err := start(*dir, providers.Protocol(*protocol), *journal, *tools); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func start(dir string, protocol providers.Protocol) error {
+func start(dir string, protocol providers.Protocol, path, enabled string) error {
 	if dir == "" {
 		return demo(context.Background(), os.Stdout)
 	}
@@ -42,7 +45,27 @@ func start(dir string, protocol providers.Protocol) error {
 		return err
 	}
 	defer root.Close()
-	s := session{out: os.Stdout, cfg: cfg, key: os.Getenv("AGENT_API_KEY"), tools: project{root}.tools()}
+	catalog, err := (providers.Catalog{}).With(project{root}.tools())
+	if err != nil {
+		return err
+	}
+	var names []string
+	if enabled != "" {
+		names = strings.Split(enabled, ",")
+	}
+	tools, err := catalog.Select(names...)
+	if err != nil {
+		return err
+	}
+	thread := new(agents.Session)
+	if path != "" {
+		thread, err = sessionfile.Open(path)
+		if err != nil {
+			return err
+		}
+	}
+	defer thread.Close()
+	s := session{out: os.Stdout, cfg: cfg, key: os.Getenv("AGENT_API_KEY"), thread: thread, tools: tools}
 	lines := make(chan string)
 	go func() {
 		defer close(lines)
