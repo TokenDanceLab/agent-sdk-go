@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
@@ -30,6 +31,11 @@ func (e endpoint) responses(key string) agents.Model {
 		req := base
 		var initial []r.ResponseInputItemUnionParam
 		if t.Continuation == nil {
+			var err error
+			initial, err = responseContent(t.Messages)
+			if err != nil {
+				return agents.Step{}, errors.Join(agents.ErrNotSent, err)
+			}
 			initialMessages(t, func(text string) { initial = append(initial, r.ResponseInputItemParamOfMessage(text, "user")) }, func(text string) { initial = append(initial, r.ResponseInputItemParamOfMessage(text, "assistant")) })
 		}
 		input, replies, inputs, err := begin(t, initial)
@@ -46,29 +52,50 @@ func (e endpoint) responses(key string) agents.Model {
 		}
 		req.Input.OfInputItemList = input
 		var out *r.Response
+		var counts tokenCounts
 		if e.OnText == nil {
 			res, err := service.New(ctx, req)
 			if err != nil {
 				return agents.Step{}, publicError(err)
 			}
 			out = res
+			if res != nil {
+				var finish string
+				switch res.Status {
+				case "completed", "failed", "incomplete", "cancelled":
+					finish = string(res.Status)
+				}
+				if err := counts.reportResponse(ctx, res, finish); err != nil {
+					return agents.Step{}, err
+				}
+			}
 		} else {
 			s := service.NewStreaming(ctx, req)
 			defer s.Close()
 			for s.Next() {
 				event := s.Current()
+				var finish string
 				switch event.Type {
 				case "response.output_text.delta":
 					if err := e.emit(ctx, event.Delta); err != nil {
 						return agents.Step{}, err
 					}
-				case "error", "response.failed", "response.incomplete", "response.cancelled":
+				case "error":
 					return agents.Step{}, ErrResponse
-				case "response.completed":
+				case "response.completed", "response.failed", "response.incomplete", "response.cancelled":
+					finish = strings.TrimPrefix(event.Type, "response.")
+				}
+				if finish != "" || event.JSON.Response.Valid() {
+					if err := counts.reportResponse(ctx, &event.Response, finish); err != nil {
+						return agents.Step{}, err
+					}
+				}
+				if finish != "" {
+					if finish != "completed" {
+						return agents.Step{}, ErrResponse
+					}
 					// Only the terminal response contains the authoritative output items.
 					out = &event.Response
-				}
-				if out != nil {
 					break
 				}
 			}

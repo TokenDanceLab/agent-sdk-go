@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
 	oa "github.com/openai/openai-go/v3"
@@ -29,6 +30,11 @@ func (e endpoint) chat(key string) agents.Model {
 			if e.Instructions != "" {
 				initial = append(initial, oa.SystemMessage(e.Instructions))
 			}
+			var err error
+			initial, err = chatContent(initial, t.Messages)
+			if err != nil {
+				return agents.Step{}, errors.Join(agents.ErrNotSent, err)
+			}
 			initialMessages(t, func(text string) { initial = append(initial, oa.UserMessage(text)) }, func(text string) { initial = append(initial, oa.AssistantMessage(text)) })
 		}
 		messages, replies, inputs, err := begin(t, initial)
@@ -43,19 +49,40 @@ func (e endpoint) chat(key string) agents.Model {
 		}
 		req.Messages = messages
 		var result *oa.ChatCompletion
+		var counts tokenCounts
 		if e.OnText == nil {
 			r, err := service.New(ctx, req)
 			if err != nil {
 				return agents.Step{}, publicError(err)
 			}
 			result = r
+			if r != nil {
+				var finish string
+				if len(r.Choices) == 1 {
+					finish = r.Choices[0].FinishReason
+				}
+				if err := counts.reportChat(ctx, r.ID, r.Model, finish, &r.Usage, true); err != nil {
+					return agents.Step{}, err
+				}
+			}
 		} else {
+			req.StreamOptions.IncludeUsage = oa.Bool(true)
 			stream := service.NewStreaming(ctx, req)
 			defer stream.Close()
 			var acc oa.ChatCompletionAccumulator
 			finished := false
 			for stream.Next() {
 				chunk := stream.Current()
+				var finish string
+				if len(chunk.Choices) == 1 {
+					finish = chunk.Choices[0].FinishReason
+				}
+				if chunk.ID != acc.ID || chunk.Model != acc.Model || finish != "" || chunk.JSON.Usage.Valid() {
+					final := finished || finish != ""
+					if err := counts.reportChat(ctx, chunk.ID, chunk.Model, finish, &chunk.Usage, final); err != nil {
+						return agents.Step{}, err
+					}
+				}
 				if len(chunk.Choices) == 0 && finished && chunk.JSON.Usage.Valid() {
 					continue
 				}
@@ -75,7 +102,7 @@ func (e endpoint) chat(key string) agents.Model {
 				if err := e.emit(ctx, choice.Delta.Content); err != nil {
 					return agents.Step{}, err
 				}
-				finished = choice.FinishReason != ""
+				finished = finish != ""
 			}
 			if err := stream.Err(); err != nil {
 				return agents.Step{}, publicError(err)

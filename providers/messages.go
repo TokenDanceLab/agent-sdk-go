@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
@@ -39,6 +40,11 @@ func (e endpoint) messages(key string) agents.Model {
 		req := base
 		var initial []a.MessageParam
 		if t.Continuation == nil {
+			var err error
+			initial, err = messageContent(t.Messages)
+			if err != nil {
+				return agents.Step{}, errors.Join(agents.ErrNotSent, err)
+			}
 			initialMessages(t, func(text string) { initial = append(initial, a.NewUserMessage(a.NewTextBlock(text))) }, func(text string) { initial = append(initial, a.NewAssistantMessage(a.NewTextBlock(text))) })
 		}
 		messages, replies, inputs, err := begin(t, initial)
@@ -57,12 +63,18 @@ func (e endpoint) messages(key string) agents.Model {
 		}
 		req.Messages = messages
 		var msg *a.Message
+		var counts tokenCounts
 		if e.OnText == nil {
 			res, err := service.New(ctx, req)
 			if err != nil {
 				return agents.Step{}, publicError(err)
 			}
 			msg = res
+			if msg != nil {
+				if err := counts.reportMessage(ctx, msg, true); err != nil {
+					return agents.Step{}, err
+				}
+			}
 		} else {
 			s := service.NewStreaming(ctx, req)
 			defer s.Close()
@@ -74,6 +86,9 @@ func (e endpoint) messages(key string) agents.Model {
 				case "message_start":
 					if started {
 						return agents.Step{}, ErrResponse
+					}
+					if err := counts.reportMessage(ctx, &event.Message, false); err != nil {
+						return agents.Step{}, err
 					}
 					started = true
 				case "content_block_start":
@@ -91,6 +106,9 @@ func (e endpoint) messages(key string) agents.Model {
 				case "message_delta":
 					if !started || open {
 						return agents.Step{}, ErrResponse
+					}
+					if err := counts.reportMessageDelta(ctx, &event); err != nil {
+						return agents.Step{}, err
 					}
 				case "message_stop":
 					if !started || open {

@@ -1,5 +1,9 @@
 // Package providers adapts three HTTP model protocols to agents.Model.
 // The host selects the protocol and supplies the only allowed credentials.
+//
+// All adapters include cache reads and writes in the input total. Reasoning
+// tokens are included in output. Missing usage is nil. Partial identifies a
+// provisional count or a missing input or output total.
 package providers
 
 import (
@@ -60,8 +64,11 @@ type Config struct {
 	// MaxOutputTokens sets the output budget. Zero uses the provider default
 	// for OpenAI protocols and 1024 tokens for Messages.
 	MaxOutputTokens int64
-	// OnText enables streaming. It receives provisional text synchronously.
-	// Returning an error stops the step. Only a successful Run is final.
+	// OnText enables streaming. Each provisional text fragment goes to OnText
+	// first and then to the run's Host.Stream. Either can stop the step by
+	// returning an error. Only a successful Run is final.
+	// Chat Completions requests stream_options.include_usage. The endpoint
+	// may omit the usage chunk.
 	OnText func(string) error
 }
 
@@ -116,8 +123,12 @@ func New(cfg Config, key string) (agents.Model, error) {
 			return agents.Step{}, err
 		}
 		step, err := decide(ctx, t)
-		if ctx.Err() != nil {
-			return agents.Step{}, ctx.Err()
+		if canceled := ctx.Err(); canceled != nil && !errors.Is(err, canceled) {
+			if err == nil {
+				return agents.Step{}, canceled
+			}
+			// A callback can both cancel the run and return its own cause.
+			return agents.Step{}, errors.Join(canceled, err)
 		}
 		if err != nil {
 			return agents.Step{}, err
@@ -139,13 +150,19 @@ func New(cfg Config, key string) (agents.Model, error) {
 }
 
 func (e endpoint) emit(ctx context.Context, text string) error {
+	if err := ctx.Err(); err != nil || text == "" {
+		return err
+	}
+	if err := e.OnText(text); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if text != "" {
-		return e.OnText(text)
+	if err := agents.EmitText(ctx, text); err != nil {
+		return err
 	}
-	return nil
+	return ctx.Err()
 }
 
 // history retains provider-owned messages and the offsets already present
