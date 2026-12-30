@@ -88,7 +88,7 @@ func (s *server) create(ctx context.Context, sess *session, id string, tool tool
 	}
 	ctx, stop := context.WithTimeout(ctx, 2*time.Minute)
 	defer stop()
-	if err := s.authorize(ctx, id, tool, sess.root.Name(), file); err != nil {
+	if err := s.authorize(ctx, id, tool, sess.project, file); err != nil {
 		return "", errors.Join(agents.ErrDenied, err)
 	}
 	if ctx.Err() != nil {

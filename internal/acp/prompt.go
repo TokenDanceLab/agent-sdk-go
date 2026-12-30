@@ -24,13 +24,13 @@ func (s *server) prompt(ctx context.Context, sess *session, id jsontext.Value, s
 	sess.running = false
 	reason := "end_turn"
 	switch {
+	case errors.Is(err, errUnknownCreate):
+		s.fail(id, -32603, "File creation unconfirmed. Inspect the project before continuing.")
+		return
 	case ctx.Err() != nil || errors.Is(err, errCanceled):
 		reason = "cancelled"
 	case errors.Is(err, errRefused):
 		reason = "refusal"
-	case errors.Is(err, errUnknownCreate):
-		s.fail(id, -32603, "File creation unconfirmed. Inspect the project before continuing.")
-		return
 	case errors.Is(err, agents.ErrStepLimit), errors.Is(err, agents.ErrCallLimit):
 		reason = "max_turn_requests"
 	case errors.Is(err, providers.ErrConfig):
@@ -101,13 +101,9 @@ func (s *server) run(ctx context.Context, sess *session, sessionID string, turn 
 			if sess.db != nil {
 				turn.Tools = append(turn.Tools, tool)
 			}
-			update(tool.finish("completed"))
+			s.finishTool(ctx, sessionID, tool, "completed")
 		case agents.ToolDenied, agents.ToolUnconfirmed:
-			if tool.Name == createTool {
-				s.update(s.ctx, sessionID, tool.finish("failed"))
-			} else {
-				update(tool.finish("failed"))
-			}
+			s.finishTool(ctx, sessionID, tool, "failed")
 		}
 	}}
 	result, err := agent.RunWith(ctx, turn.Question, controls)

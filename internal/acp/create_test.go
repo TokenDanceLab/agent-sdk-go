@@ -148,3 +148,22 @@ func TestCreateScope(t *testing.T) {
 		t.Fatal("oversize proposal")
 	}
 }
+
+func TestCreationStatusOutlivesPrompt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, status := range []string{"completed", "failed"} {
+		s := server{ctx: t.Context(), out: make(chan object, 1), written: make(chan error, 1)}
+		s.written <- nil
+		s.finishTool(ctx, "session", toolNotice{Name: createTool, ID: "id"}, status)
+		select {
+		case msg := <-s.out:
+			update := msg["params"].(object)["update"].(object)
+			if update["status"] != status || update["toolCallId"] != "id" {
+				t.Fatal(update)
+			}
+		default:
+			t.Fatal("lost terminal update after prompt cancellation")
+		}
+	}
+}

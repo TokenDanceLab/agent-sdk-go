@@ -45,14 +45,18 @@ func (p *peer) requestPermission(session, dir string) permissionRequest {
 		p.t.Fatal(perm)
 	}
 	diff := call.Content[0]
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		p.t.Fatal(err)
+	}
 	if diff.Type != "diff" || diff.Path != filepath.Join(dir, "count.go") || diff.OldText != nil || diff.NewText != proposal {
 		p.t.Fatal(diff)
 	}
 	if opts := perm.Params.Options; len(opts) != 2 || opts[0].Kind != "allow_once" || opts[1].Kind != "reject_once" || opts[0].OptionID == "" || opts[0].OptionID == opts[1].OptionID {
 		p.t.Fatal(opts)
 	}
-	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
-		p.t.Fatal("write before permission", files, err)
+	if _, err := os.Lstat(diff.Path); !os.IsNotExist(err) {
+		p.t.Fatal("write before permission", err)
 	}
 	return perm
 }

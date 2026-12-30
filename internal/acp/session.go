@@ -13,6 +13,7 @@ import (
 )
 
 type session struct {
+	project    string
 	root       *os.Root
 	lastCreate *creation
 	db         *bolt.DB
@@ -98,6 +99,15 @@ func (s *server) update(ctx context.Context, id string, event object) error {
 	}
 	s.send(object{"method": "session/update", "params": object{"sessionId": id, "update": event}})
 	return s.err
+}
+
+// Creation effects outlive a canceled prompt. Report their final state
+// while the connection is open, even if cancellation won the next turn.
+func (s *server) finishTool(ctx context.Context, sessionID string, tool toolNotice, status string) {
+	if tool.Name == createTool {
+		ctx = s.ctx
+	}
+	s.update(ctx, sessionID, tool.finish(status))
 }
 
 func chunk(kind, text string) object {

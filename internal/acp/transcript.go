@@ -57,7 +57,14 @@ func (s *session) present() bool {
 		return false
 	}
 	named, err := os.Stat(s.root.Name())
-	return err == nil && os.SameFile(info, named)
+	if err != nil || !os.SameFile(info, named) {
+		return false
+	}
+	if s.project != "" && s.project != s.root.Name() {
+		resolved, err := os.Stat(s.project)
+		return err == nil && os.SameFile(info, resolved)
+	}
+	return true
 }
 
 // A client can supply a session ID and cwd, but cannot choose a different
@@ -69,6 +76,7 @@ func (c Config) scope(s *session, id string) ([32]byte, error) {
 		return zero, errWorkspace
 	}
 	project, err := filepath.EvalSymlinks(s.root.Name())
+	s.project = project
 	if err != nil || !s.present() {
 		return zero, errWorkspace
 	}
