@@ -24,6 +24,8 @@ type cursor struct {
 }
 
 type checkpoint struct {
+	HandoffTool string    `json:",omitempty"`
+	Intent      *Transfer `json:",omitempty"`
 	ReplayCheck bool
 	Policy      policy
 	Answer      string
@@ -35,6 +37,10 @@ type checkpoint struct {
 }
 
 func cloneResult(r Result) Result {
+	r.Transfers = slices.Clone(r.Transfers)
+	for i := range r.Transfers {
+		r.Transfers[i].Skipped = slices.Clone(r.Transfers[i].Skipped)
+	}
 	r.Attempts = slices.Clone(r.Attempts)
 	for i := range r.Attempts {
 		r.Attempts[i].Report = r.Attempts[i].Report.clone()
@@ -58,6 +64,9 @@ func (r *checkpoint) interrupt() {
 		r.Result.uncertain(c)
 	}
 	r.Waiting = r.Waiting[r.InFlight:]
+	if r.Intent != nil {
+		r.Waiting = nil
+	}
 	r.InFlight = 0
 }
 
@@ -66,6 +75,11 @@ func (r *checkpoint) clone() *checkpoint {
 		return nil
 	}
 	x := *r
+	if r.Intent != nil {
+		intent := *r.Intent
+		intent.Skipped = slices.Clone(intent.Skipped)
+		x.Intent = &intent
+	}
 	x.Result = cloneResult(r.Result)
 	x.Seen = slices.Clone(r.Seen)
 	x.Waiting = slices.Clone(r.Waiting)
@@ -93,7 +107,7 @@ func (s *Session) load() error {
 	if head == nil && len(rows) == 0 {
 		return nil
 	}
-	if json.Unmarshal(head, &s.cursor) != nil || (s.cursor.Version != 1 && s.cursor.Version != 2) || s.cursor.Head > uint64(len(rows)) {
+	if json.Unmarshal(head, &s.cursor) != nil || (s.cursor.Version < 1 || s.cursor.Version > 3) || s.cursor.Head > uint64(len(rows)) {
 		return ErrSessionData
 	}
 	for i, b := range rows {
@@ -108,10 +122,13 @@ func (s *Session) load() error {
 		} else if e.RunID == "" || e.Result.Text == "" {
 			return ErrSessionData
 		}
+		if !e.Result.validTransfers() || (len(e.Result.Transfers) > 0 && s.cursor.Version < 3) {
+			return ErrSessionData
+		}
 		s.entries = append(s.entries, e)
 	}
 	if r := s.cursor.Run; r != nil {
-		if !r.valid() {
+		if !r.valid() || (r.HandoffTool != "" && s.cursor.Version < 3) {
 			return ErrSessionData
 		}
 		r.interrupt()
@@ -129,6 +146,10 @@ func (s *Session) ancestor(at, want uint64) bool {
 // Mutations hold writer. Readers see only committed snapshots.
 func (s *Session) commit(head uint64, run *checkpoint, entry *Entry) error {
 	c := cursor{Version: 2, Head: head, Run: run.clone()}
+	// Old readers must not ignore a visibility boundary after a handoff.
+	if s.cursor.Version == 3 || (run != nil && run.HandoffTool != "") {
+		c.Version = 3
+	}
 	if entry != nil {
 		entry.ID = uint64(len(s.entries)) + 1
 		entry.Parent = head
@@ -178,6 +199,9 @@ func (r *checkpoint) valid() bool {
 		return false
 	}
 	if (r.Result.Unconfirmed == nil && len(r.Result.AdditionalUnconfirmed) > 0) || (r.Answer != "" && (len(r.Waiting) > 0 || r.Result.Unconfirmed != nil)) {
+		return false
+	}
+	if !r.validHandoffs() {
 		return false
 	}
 	last := 0

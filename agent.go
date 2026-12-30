@@ -99,6 +99,8 @@ type Receipt struct {
 // and when only a post-commit notification failed (ErrAfterCommit).
 // Reconcile Unconfirmed and AdditionalUnconfirmed before retrying.
 type Result struct {
+	// Transfers records each confirmed change of control in execution order.
+	Transfers []Transfer `json:",omitempty"`
 	// Attempts records model delivery separately from the final answer.
 	Attempts []Attempt `json:",omitempty"`
 	// Steps counts model decisions started, including failed requests.
@@ -195,7 +197,17 @@ func (x *execution) acceptInput(step int, answer string) (bool, error) {
 // or tool batch is consumed directly, without calling Model or replaying deltas.
 func (a Agent) loop(ctx context.Context, x *execution) error {
 	var continuation any
-
+	if err := x.configureHandoffs(); err != nil {
+		return err
+	}
+	bound := len(x.Result.Transfers)
+	if bound != 0 {
+		var err error
+		a, err = x.bind(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	if x.Policy != 0 {
 		if err := x.save(); err != nil {
 			return err
@@ -224,6 +236,15 @@ func (a Agent) loop(ctx context.Context, x *execution) error {
 	for n := x.Result.Steps + 1; n <= a.MaxSteps; n++ {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if bound != len(x.Result.Transfers) {
+			var err error
+			a, err = x.bind(ctx)
+			if err != nil {
+				return err
+			}
+			continuation = nil
+			bound = len(x.Result.Transfers)
 		}
 		if _, err := x.take(ctx, n, ""); err != nil {
 			return err
@@ -337,8 +358,11 @@ func (a Agent) reissuesWrite(x *execution, call Call) bool {
 	if a.IsIndependentRead != nil && a.IsIndependentRead(call) {
 		return false
 	}
-	start := 0
-	for _, in := range x.Result.Inputs {
+	start, inputs := 0, x.Result.Inputs
+	if tr := x.Result.lastTransfer(); tr != nil {
+		start, inputs = tr.AfterReceipts, inputs[tr.AfterInputs:]
+	}
+	for _, in := range inputs {
 		if in.AfterAnswer != "" {
 			start = in.AfterReceipts
 		}

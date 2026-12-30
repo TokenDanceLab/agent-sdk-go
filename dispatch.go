@@ -16,7 +16,7 @@ func OperationID(ctx context.Context) string {
 }
 
 func (a Agent) dispatch(ctx context.Context, x *execution) error {
-	width := a.groupSize(x.Waiting)
+	width := a.groupSize(x.Waiting, x.HandoffTool)
 	step := x.Result.Steps
 	for len(x.Waiting) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -57,6 +57,11 @@ func (a Agent) dispatch(ctx context.Context, x *execution) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if group[0].Name == x.HandoffTool {
+			if err := x.planHandoff(ctx, group[0]); err != nil || x.Intent == nil {
+				return err
+			}
+		}
 		// Publish intent before the first possible effect, never after it.
 		x.InFlight = len(group)
 		if err := x.save(); err != nil {
@@ -70,12 +75,12 @@ func (a Agent) dispatch(ctx context.Context, x *execution) error {
 	return nil
 }
 
-func (a Agent) groupSize(calls []Call) int {
+func (a Agent) groupSize(calls []Call, handoffTool string) int {
 	if len(calls) < 2 || a.MaxParallelReads < 2 || a.IsIndependentRead == nil || a.Execute == nil {
 		return 1
 	}
 	for _, c := range calls {
-		if !a.IsIndependentRead(c) {
+		if c.Name == handoffTool || !a.IsIndependentRead(c) {
 			return 1
 		}
 	}
@@ -147,8 +152,14 @@ func (x *execution) record(calls []Call, results []outcome) error {
 	x.InFlight = 0
 	x.Waiting = x.Waiting[len(calls):]
 	remaining := x.Waiting
+	transferring := x.Intent != nil
 	if failure != nil {
 		x.Waiting = nil
+		if x.Result.Unconfirmed == nil {
+			x.Intent = nil
+		}
+	} else if transferring {
+		x.confirmHandoff()
 	}
 	// Observers may terminate the process. First persist all sibling outcomes.
 	if err := x.save(); err != nil {
@@ -163,7 +174,7 @@ func (x *execution) record(calls []Call, results []outcome) error {
 		}
 		x.control.emit(kind, x.Result.Steps, calls[i])
 	}
-	if failure != nil {
+	if failure != nil || transferring {
 		x.control.skip(x.Result.Steps, remaining)
 	}
 	return failure

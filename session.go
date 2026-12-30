@@ -160,7 +160,7 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 		if r.InFlight > 0 || r.Result.Unconfirmed != nil {
 			return s.Pending().Result, ErrUnresolved
 		}
-		if r.Answer == "" && s.window.MaxBytes > 0 && s.Context().Bytes() > s.window.MaxBytes {
+		if r.Answer == "" && len(r.Result.Transfers) == 0 && s.window.MaxBytes > 0 && s.Context().Bytes() > s.window.MaxBytes {
 			return r.Result, ErrWindow
 		}
 		a.MaxSteps = min(a.MaxSteps, r.MaxSteps)
@@ -277,5 +277,8 @@ func (s *Session) Resolve(runID string, receipts ...Receipt) error {
 	slices.SortFunc(r.Result.Receipts, func(a, b Receipt) int { return order[a.Call.ID] - order[b.Call.ID] })
 	r.Result.Unconfirmed = nil
 	r.Result.AdditionalUnconfirmed = nil
+	if r.Intent != nil {
+		r.confirmHandoff()
+	}
 	return s.commit(s.cursor.Head, r, nil)
 }

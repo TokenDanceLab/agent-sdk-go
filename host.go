@@ -13,12 +13,15 @@ import (
 // run and resume. Sessions with a Host stop on ambiguous model outcomes.
 // Callbacks run synchronously and should return promptly.
 type Host struct {
+	// Handoffs enables a serial transfer tool. Reattach the same policy on resume.
+	Handoffs *HandoffPolicy `json:"-"`
 	// Before may return ErrPaused, another error, a correction, or nil to proceed.
 	// It is called again on resume. The transport still owns the last check
 	// at the actual network send or external write.
 	Before func(context.Context, Action) (*Correction, error)
-	// Project supplies transient messages before each model call. Changing
+	// Project supplies transient messages for the initial agent. Changing
 	// the projection rebuilds native context from the turn's portable history.
+	// A transfer starts a separate view and never calls the source projection.
 	Project func(context.Context, Turn) ([]Message, error)
 	// Stream can stop a preview or an accepted decision. Committed is a
 	// post-commit notification and cannot roll back the result.
@@ -37,6 +40,8 @@ const (
 // Action is a snapshot. Calls contains the next group only. Answer is set
 // only at BeforeCommit. Treat both as private application data.
 type Action struct {
+	// Target is empty until the first confirmed transfer.
+	Target string
 	// Turn is set only at BeforeModel and never includes a private continuation.
 	Turn             *Turn
 	Kind             ActionKind
@@ -121,7 +126,11 @@ func (x *execution) guard(ctx context.Context, kind ActionKind, n int, calls []C
 		snapshot := turn.snapshot()
 		turn = &snapshot
 	}
-	correction, err := h.Before(ctx, Action{Turn: turn, Kind: kind, RunID: x.RunID, AttemptID: x.attemptID(n), Step: n, Calls: slices.Clone(calls), Answer: x.Answer})
+	var target string
+	if tr := x.Result.lastTransfer(); tr != nil {
+		target = tr.Target
+	}
+	correction, err := h.Before(ctx, Action{Target: target, Turn: turn, Kind: kind, RunID: x.RunID, AttemptID: x.attemptID(n), Step: n, Calls: slices.Clone(calls), Answer: x.Answer})
 	if err != nil || ctx.Err() != nil {
 		return false, errors.Join(err, ctx.Err())
 	}
@@ -167,20 +176,31 @@ func (t Turn) snapshot() Turn {
 }
 
 func (x *execution) prepare(ctx context.Context, n int, continuation any) (Turn, error) {
-	t := Turn{Prompt: x.Prompt, History: x.history.clone(), Recovered: x.resuming && continuation == nil,
-		Receipts: slices.Clone(x.Result.Receipts), Inputs: slices.Clone(x.Result.Inputs), Continuation: continuation}
+	prompt, receipts := x.Prompt, x.Result.Receipts
+	tr := x.Result.lastTransfer()
+	if tr != nil {
+		prompt = tr.Prompt
+		receipts = receipts[tr.AfterReceipts:]
+	}
+	t := Turn{Prompt: prompt, History: x.history.clone(), Recovered: x.resuming && continuation == nil,
+		Receipts: slices.Clone(receipts), Inputs: x.visibleInputs(), Continuation: continuation}
 	h := x.control.Host
 	if h == nil {
 		return t, nil
+	}
+	// A source projection belongs to the sender, never to a recipient.
+	project := h.Project
+	if tr != nil {
+		project = nil
 	}
 	// Reproject after an intervention. A repeated correction ID is a no-op.
 	for passes := 0; ; passes++ {
 		if err := ctx.Err(); err != nil {
 			return Turn{}, err
 		}
-		if h.Project != nil {
+		if project != nil {
 			t.Messages = nil
-			msgs, err := h.Project(ctx, t.snapshot())
+			msgs, err := project(ctx, t.snapshot())
 			if err != nil {
 				return Turn{}, err
 			}
@@ -196,7 +216,7 @@ func (x *execution) prepare(ctx context.Context, n int, continuation any) (Turn,
 		changed, err := x.guard(ctx, BeforeModel, n, nil, &t)
 		// A correction queued while the host was projecting or approving
 		// the turn must go through the same checks before the first send.
-		if err == nil && !changed && (h.Project != nil || h.Before != nil) {
+		if err == nil && !changed && (project != nil || h.Before != nil) {
 			changed, err = x.take(ctx, n, "")
 		}
 		if err != nil {
@@ -210,7 +230,7 @@ func (x *execution) prepare(ctx context.Context, n int, continuation any) (Turn,
 		if passes > 0 {
 			return Turn{}, ErrPaused
 		}
-		t.Inputs = slices.Clone(x.Result.Inputs)
+		t.Inputs = x.visibleInputs()
 	}
 	x.projection = cloneMessages(t.Messages)
 	return t, nil

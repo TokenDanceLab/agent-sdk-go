@@ -60,8 +60,11 @@ func (s *Session) SetWindow(w Window) error {
 }
 
 func (e Entry) appendTo(c *Conversation) {
-	question := e.Prompt
-	for _, in := range e.Result.Inputs {
+	question, inputs := e.Prompt, e.Result.Inputs
+	if tr := e.Result.lastTransfer(); tr != nil {
+		question, inputs = tr.Prompt, inputs[tr.AfterInputs:]
+	}
+	for _, in := range inputs {
 		if in.AfterAnswer != "" {
 			c.Exchanges = append(c.Exchanges, Exchange{question, in.AfterAnswer})
 			question = in.Text
@@ -82,6 +85,9 @@ func (s *Session) path() (string, []uint64) {
 		e := &s.entries[at-1]
 		if e.Through == 0 {
 			ids = append(ids, at)
+			if len(e.Result.Transfers) > 0 {
+				break
+			}
 		} else if through == 0 {
 			through = e.Through
 			summary = e.Summary
