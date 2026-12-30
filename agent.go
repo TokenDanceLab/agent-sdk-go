@@ -14,7 +14,6 @@ import (
 	"crypto/rand"
 	"encoding/json/jsontext"
 	"errors"
-
 	"slices"
 	"strings"
 )
@@ -174,6 +173,7 @@ func (x *execution) take(ctx context.Context, step int, answer string) (bool, er
 	}
 	return x.acceptInput(step, answer)
 }
+
 func (x *execution) acceptInput(step int, answer string) (bool, error) {
 	x.Answer = ""
 	waiting := x.Waiting

@@ -23,24 +23,12 @@ fmt.Println(result.Text)
 >
 > **Example answer** We can ship 24 packs now. We need 6 more to fill the order.
 
-## Explore Go code in the terminal
-
-![The terminal agent finds canShip, reads its source and checks it with gofmt](examples/code/demo.gif)
-
-Try the [terminal agent](examples/code/) with Go 1.27.5 or newer. The offline
-demo follows a script to search and read a temporary Go file and run
-`gofmt`. It needs no model or API key.
+**Try the stock check.** With Go 1.27.5 or newer, run this in an empty
+directory. The [example](examples/lookup/main.go) uses a scripted model
+and a real Go tool. It prints `paper in stock: 24` and needs no API key.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0
-```
-
-**Use it in an editor.** Install [tdagent](cmd/tdagent/README.md) and
-configure your ACP client to run `tdagent acp`. Try `tdagent acp --offline`
-to test the handshake, streaming and cancellation without credentials.
-
-```sh
-go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.4.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.4.0
 ```
 
 ## Build the inventory agent
@@ -119,13 +107,6 @@ func main() {
 Save the program as `main.go` and run `go run .`. Try changing the paper
 count from 24 to 36 and running it again. To connect your inventory
 service, replace the map in `stock` with a query.
-
-**Try it without a key.** The [offline lookup](examples/lookup/main.go)
-uses a scripted model and prints `paper in stock: 24`.
-
-```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.4.0
-```
 
 ## Connect a model
 
@@ -230,35 +211,6 @@ agent, err := providers.NewAgent(cfg, apiKey, active...)
 The model and executor share the selected tool list. An empty selection
 enables no tools. Each handler still checks business permissions.
 
-## Ask about your project
-
-With the same environment variables set, run the terminal agent in a Go
-project you can share. It sends your questions and retrieved source code
-to the configured model.
-
-```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0 -dir . -protocol responses
-```
-
-Ask “Where is the shipping rule?” and then “Check that file's formatting.”
-The agent can search, read Go files and check formatting without editing
-the project. Type during a response to steer it.
-
-Use `-session PATH` to save and reopen a conversation. The default is
-in memory. Restrict tools with `-tools search,read`. Above 32 KiB of
-history text, the assistant asks the current model to summarize older
-turns and keeps the last two. Both automatic and manual summaries make
-an additional model request.
-
-| Command | Action |
-| --- | --- |
-| `/tree`, `/switch ID` | List entries and continue from a selected node |
-| `/compact` | Summarize all visible history on this branch |
-| `/model NAME` | Switch models on the same endpoint |
-| Ctrl+C, `/resume` | Stop a request and later continue from saved progress |
-| `/discard` | Close an interrupted read-only turn |
-| `/clear`, `/quit` | Return to the empty root while preserving branches, or exit |
-
 ## Change course during a run
 
 A user asks to save and publish a draft, then decides to keep it private.
@@ -300,34 +252,67 @@ go run ./examples/parallel
 go test -run '^$' -bench BenchmarkStockHTTP ./examples/parallel
 ```
 
+## Explore Go code in the terminal
+
+![The terminal agent finds canShip, reads its source and checks it with gofmt](examples/code/demo.gif)
+
+The [offline demo](examples/code/) searches a temporary Go project, reads
+a source file and checks its formatting with `gofmt`.
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0
+```
+
+**Use it in an editor.** Install [tdagent](cmd/tdagent/README.md) and
+configure your ACP client to run `tdagent acp`. Try `tdagent acp --offline`
+to test the handshake, streaming and cancellation without credentials.
+
+```sh
+go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.4.0
+```
+
+### Ask about your project
+
+With the same environment variables set, run the terminal agent in a Go
+project you can share. It sends your questions and retrieved source code
+to the configured model.
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0 -dir . -protocol responses
+```
+
+Ask “Where is the shipping rule?” and then “Check that file's formatting.”
+The agent can search, read Go files and check formatting without editing
+the project. Type during a response to steer it.
+
+Use `-session PATH` to save and reopen a conversation. The default is
+in memory. Restrict tools with `-tools search,read`. Above 32 KiB of
+history text, the assistant asks the current model to summarize older
+turns and keeps the last two. Both automatic and manual summaries make
+an additional model request.
+
+| Command | Action |
+| --- | --- |
+| `/tree`, `/switch ID` | List entries and continue from a selected node |
+| `/compact` | Summarize all visible history on this branch |
+| `/model NAME` | Switch models on the same endpoint |
+| Ctrl+C, `/resume` | Stop a request and later continue from saved progress |
+| `/discard` | Close an interrupted read-only turn |
+| `/clear`, `/quit` | Return to the empty root while preserving branches, or exit |
+
 ## Further reading
 
 - [How the loop works](DESIGN.md) covers tool permissions, step limits and cancellation.
-- [Provider example](providers/example_test.go) shows how to test with a local HTTP fixture.
+- [Typed stock lookup](providers/example_newagent_test.go) runs the full exchange
+  against a local HTTP fixture. Try `go test -v ./providers -run '^ExampleNewAgent$'` in a checkout.
 - [File tests](approval_test.go) show how to handle a write that lost its acknowledgement.
 
-<details>
-<summary>Contributing and local development</summary>
+## Development
 
-Run the following checks from the repository root. The tests use fixtures and do not call model providers.
-
-```sh
-go test ./...
-go vet ./...
-go test -race ./...
-go test -run '^$' -bench BenchmarkRun -benchmem .
-```
-
-To try a local SDK checkout in a sibling Go module, run these commands in the consuming project.
-
-```sh
-go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go
-go get github.com/TokenDanceLab/agent-sdk-go@v0.0.0
-```
-
-Test new behavior through the exported API. Use synthetic data in issues and fixtures. Report security concerns privately through the [organization's security policy](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md).
-
-</details>
+From a checkout, run `go test ./...` and `go vet ./...`. Tests use scripted
+models and local HTTP fixtures. See the [CI checks](.github/workflows/go.yml)
+for the platform matrix and the [contribution guide](https://github.com/TokenDanceLab/.github/blob/main/CONTRIBUTING.md)
+for submitting changes. Report security issues [privately](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md).
 
 ## License
 

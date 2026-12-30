@@ -22,20 +22,10 @@ fmt.Println(result.Text)
 >
 > **回答示例** 现在能发 24 包，还差 6 包。
 
-## 在终端里读代码
-
-![在终端里找到 canShip，查看 Go 源码并运行 gofmt 检查](examples/code/demo.gif)
-
-使用 Go 1.27.5 或更高版本运行[终端助手](examples/code/)。默认演示会创建临时 Go 文件，按预设步骤搜索、读取源码并运行 `gofmt`。无需模型或密钥。
+**先试一次库存查询。** 使用 Go 1.27.5 或更高版本，在空目录中运行下面的命令。[示例](examples/lookup/main.go)用预设的模型决策调用 Go 函数，输出 `paper in stock: 24`。无需密钥。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0
-```
-
-**在编辑器里使用。** 安装 [tdagent](cmd/tdagent/README.md)，将客户端的启动命令设为 `tdagent acp`。用 `tdagent acp --offline` 可以离线验证握手、分帧响应和取消。
-
-```sh
-go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.4.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.4.0
 ```
 
 ## 写一个库存助手
@@ -109,12 +99,6 @@ func main() {
 </details>
 
 把代码保存为 `main.go`，执行 `go run .`。试着把 `stock` 里的打印纸库存从 24 改成 36，再问一次。接入自己的库存服务时，只需改动 `stock` 里读取库存的部分。
-
-**没有密钥也可以试。** [离线查询示例](examples/lookup/main.go)用预设流程模拟模型的选择，运行后会输出 `paper in stock: 24`。
-
-```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.4.0
-```
 
 ## 接入模型
 
@@ -197,27 +181,6 @@ agent, err := providers.NewAgent(cfg, apiKey, active...)
 
 模型和执行器使用同一份工具列表。空选择不会开启任何工具。业务权限仍由工具函数检查。
 
-## 在项目中使用终端助手
-
-配置好模型后，在允许分享的 Go 项目中运行以下命令。助手会把问题和查到的源代码发给配置的模型。
-
-```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0 -dir . -protocol responses
-```
-
-试着问“哪个函数决定能否发货？”，再问“检查这个文件的格式”。助手能搜索、读取 Go 文件和检查格式，不会写入项目。回答过程中直接输入新要求就能调整方向。
-
-用 `-session 路径` 保存和重开会话。默认只保存在内存中。用 `-tools search,read` 限制工具。历史正文超过 32 KiB 时，助手会请当前模型总结旧对话，保留最近两轮。自动和手动摘要都会额外请求模型。
-
-| 命令 | 作用 |
-| --- | --- |
-| `/tree`、`/switch ID` | 查看记录，选中任一节点继续对话 |
-| `/compact` | 总结当前分支的全部可见历史 |
-| `/model 名称` | 切换同一服务的模型 |
-| Ctrl+C、`/resume` | 停止请求，随后从保存的进度继续 |
-| `/discard` | 结束未完成的只读任务 |
-| `/clear`、`/quit` | 回到空白根节点（保留历史），或退出 |
-
 ## 运行中改变计划
 
 用户让助手保存并发布草稿，保存后又说“先别发布”。应用可以通过 `RunWith` 在两次工具调用之间传入新要求。助手会保留草稿，跳过发布。
@@ -250,34 +213,52 @@ go run ./examples/parallel
 go test -run '^$' -bench BenchmarkStockHTTP ./examples/parallel
 ```
 
+## 在终端里读代码
+
+![在终端里找到 canShip，查看 Go 源码并运行 gofmt 检查](examples/code/demo.gif)
+
+[离线演示](examples/code/)会在临时项目中搜索并读取 Go 源文件，再用 `gofmt` 检查格式。
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0
+```
+
+**在编辑器里使用。** 安装 [tdagent](cmd/tdagent/README.md)，将客户端的启动命令设为 `tdagent acp`。用 `tdagent acp --offline` 可以离线验证握手、分帧响应和取消。
+
+```sh
+go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.4.0
+```
+
+### 在项目中使用终端助手
+
+配置好模型后，在允许分享的 Go 项目中运行以下命令。助手会把问题和查到的源代码发给配置的模型。
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.4.0 -dir . -protocol responses
+```
+
+试着问“哪个函数决定能否发货？”，再问“检查这个文件的格式”。助手能搜索、读取 Go 文件和检查格式，不会写入项目。回答过程中直接输入新要求就能调整方向。
+
+用 `-session 路径` 保存和重开会话。默认只保存在内存中。用 `-tools search,read` 限制工具。历史正文超过 32 KiB 时，助手会请当前模型总结旧对话，保留最近两轮。自动和手动摘要都会额外请求模型。
+
+| 命令 | 作用 |
+| --- | --- |
+| `/tree`、`/switch ID` | 查看记录，选中任一节点继续对话 |
+| `/compact` | 总结当前分支的全部可见历史 |
+| `/model 名称` | 切换同一服务的模型 |
+| Ctrl+C、`/resume` | 停止请求，随后从保存的进度继续 |
+| `/discard` | 结束未完成的只读任务 |
+| `/clear`、`/quit` | 回到空白根节点（保留历史），或退出 |
+
 ## 深入了解
 
 - [执行循环](DESIGN.md)介绍工具权限、步数限制和取消机制。
-- [模型适配器示例](providers/example_test.go)演示如何用本机 HTTP 测试服务验证接入。
+- [完整库存查询](providers/example_newagent_test.go)用本机 HTTP 测试服务接收工具结果，再算出还差 6 包。在仓库根目录运行 `go test -v ./providers -run '^ExampleNewAgent$'` 即可验证。
 - [文件操作示例](approval_test.go)演示写入后丢失回执时，重试前需要核对哪些操作。
 
-<details>
-<summary>参与开发与本地调试</summary>
+## 参与开发
 
-在仓库根目录运行以下检查。测试使用预设数据，不调用模型服务。
-
-```sh
-go test ./...
-go vet ./...
-go test -race ./...
-go test -run '^$' -bench BenchmarkRun -benchmem .
-```
-
-如果要在同级目录的 Go 项目里试用本地 SDK 源码，在该项目中运行以下命令。
-
-```sh
-go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go
-go get github.com/TokenDanceLab/agent-sdk-go@v0.0.0
-```
-
-请通过公开接口测试新增行为。提交问题或测试样例时请用模拟数据。发现安全问题请通过[组织安全政策](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md)中的渠道私下报告。
-
-</details>
+在仓库根目录运行 `go test ./...` 和 `go vet ./...`。测试使用预设模型与本机 HTTP 服务。支持的平台及完整检查见 [CI 配置](.github/workflows/go.yml)。提交修改前请阅读[贡献指南](https://github.com/TokenDanceLab/.github/blob/main/CONTRIBUTING.md)。安全问题请[私下报告](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md)。
 
 ## 许可
 
