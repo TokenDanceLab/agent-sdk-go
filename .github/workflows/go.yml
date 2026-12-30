@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       intel_mac:
-        description: Run the macOS job on Intel when Apple silicon capacity is unavailable
+        description: Run only macOS on Intel (uncheck for Apple silicon)
         type: boolean
         default: false
 
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: go-${{ github.event.pull_request.number || github.ref }}
+  group: go-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,10 +30,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-24.04
-          - windows-2025
-          - ${{ inputs.intel_mac && 'macos-26-intel' || 'macos-26' }}
+        # A manual capacity retry must not rerun the other platforms.
+        os: >-
+          ${{ fromJSON(
+            github.event_name != 'workflow_dispatch' && '["ubuntu-24.04","windows-2025","macos-26"]' ||
+            inputs.intel_mac && '["macos-26-intel"]' || '["macos-26"]'
+          ) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
