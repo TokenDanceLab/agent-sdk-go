@@ -37,6 +37,7 @@ jobs:
       - run: go mod verify
       - run: go test -count=1 ./...
       - run: go run ./examples/lookup
+      - run: go run ./examples/steer
       - if: matrix.os == 'ubuntu-24.04'
         name: Check formatting, dependencies, concurrency and vulnerabilities
         shell: bash

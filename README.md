@@ -2,40 +2,50 @@
 
 [简体中文](README.zh-CN.md) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
 
-Run a model and tools inside a Go application. The `agents` package uses
-the standard library. The optional `providers` package adapts the official
-OpenAI and Anthropic Go clients to the same tool loop.
+Run tools, change course mid-task, and see which actions took effect.
+The `agents` package uses only the Go standard library. The optional
+`providers` package connects the same loop to OpenAI and Anthropic
+through their official Go clients.
 
-**What if a tool saves a file and then loses the reply?** The run stops.
-The result includes earlier receipts and identifies the call to investigate.
-Your application can check the destination before deciding whether to retry.
+## Try a change of plan
 
-## Start without a model
-
-Use Go 1.27.5 or newer. From the repository root, run these commands.
+Use Go 1.27.5 or newer. From the repository root, run the
+[offline example](examples/steer/main.go).
 
 ```sh
-go run ./examples/lookup
-go test -v -run '^TestApprovedWrite$' .
+go run ./examples/steer
 ```
 
-The [stock example](examples/lookup/main.go) prints `paper in stock: 24`
-using a scripted decision. The [write tests](approval_test.go) use real
-files in temporary directories. Neither command loads a model or needs
-provider credentials.
+The planner proposes saving a draft and publishing it. After the save, the
+host sends “Keep the draft private.” The example checks the files in a
+temporary directory and handles a queued request for a summary. Look for
+these events in the output.
 
-To see two consecutive tool calls and the final answer across all three
-protocols, run the [loop test](providers/loop_test.go). It uses HTTP
-fixtures and requires no API key.
+```text
+1 tool_confirmed save
+1 steered
+1 tool_skipped publish
+2 model_started
+2 answered
+2 followed_up
+3 model_started
+3 answered
+3 run_finished completed
+Draft saved. The draft is private.
+```
+
+This example needs no model or API key. To see what happens when a write
+succeeds but its reply is lost, run the [file tests](approval_test.go).
+The result preserves earlier receipts and identifies the uncertain call.
 
 ```sh
-go test -run '^TestTwoToolDecisions$' -v ./providers
+go test -v -run '^TestApprovedWrite$' .
 ```
 
 ## Embed a turn
 
 Import `github.com/TokenDanceLab/agent-sdk-go` as `agents`. Your application
-supplies two functions. `Model` proposes text or one tool call. `Execute`
+supplies two functions. `Model` returns text or a batch of calls. `Execute`
 checks permission and performs the operation. Leave it unset to deny all
 tools.
 
@@ -49,11 +59,33 @@ if err != nil {
 fmt.Println(result.Text)
 ```
 
-See the [runnable examples](example_test.go) for complete functions.
-`MaxSteps` counts model decisions, including the answer, and defaults to
-eight. A run keeps its state in memory. Duplicate IDs are rejected within
-that run only. [Design](DESIGN.md) explains how to handle cancellation
-and uncertain writes.
+See the [runnable examples](example_test.go) and [stock lookup](examples/lookup/main.go).
+New code supplies tool requests as `Step.Calls`, including a batch of one.
+`MaxSteps` limits model decisions and defaults to eight. `MaxCalls` limits
+admitted calls across the run and defaults to 32.
+
+## Control a running task
+
+Use `RunWith` to supply input channels and an event observer per run.
+The host owns the queues. Use buffered channels and keep the callback short.
+
+```go
+controls := agents.Controls{
+    Steer:    corrections,
+    FollowUp: nextTasks,
+    OnEvent:  func(e agents.Event) { fmt.Println(e.Step, e.Kind) },
+}
+result, err := a.RunWith(ctx, prompt, controls)
+```
+
+- **Steer** changes the next decision and skips pending calls. A tool
+  already executing can finish and return its receipt.
+- **FollowUp** waits for an answer and a spare model step. Unconsumed
+  requests stay in the host queue.
+- **Cancel** through the run context. Check `result.Unconfirmed` before
+  retrying a write. Progress stays in memory and cannot survive a restart.
+
+[Design](DESIGN.md) covers event order, call IDs and cancellation.
 
 ## Choose a protocol
 
@@ -66,7 +98,10 @@ to one endpoint. It never retries a tool call on another protocol.
 | OpenAI Responses | `providers.Responses` | `responses` | `/v1/responses` |
 | Anthropic Messages | `providers.Messages` | `messages` | `/v1/messages` |
 
-All three support text, streaming text, and one function call per decision.
+All three support streaming and tool calls. Set
+`providers.Config.AllowMultipleCalls` to `true` to accept multiple tools
+in one decision. Calls execute one at a time in the order requested.
+The default accepts at most one call per decision.
 The [adapter example](providers/example_test.go) uses an HTTP test fixture.
 The [live example](examples/live/main.go) sends a sample stock question,
 tool schema and lookup result to a hosted model. It can incur charges.

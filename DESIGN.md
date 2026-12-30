@@ -24,15 +24,52 @@ the ink count. The third sees both receipts in order and answers. Any
 text introducing a tool call stays in the assistant history. Only the
 answer ends a successful run.
 
-Each successful tool call yields one receipt. The model may also return
-an opaque `Continuation` for the next decision. The loop forwards that
-state only after a successful call and excludes it from the final result.
+Each successful tool call yields one receipt. A provider can also return
+an opaque `Continuation`. It holds the history needed to append the
+next results or a follow-up. The loop excludes it from the final result.
 It belongs to a single run. A model adapter should treat earlier snapshots
 as immutable. Never log continuation data or reuse it for another caller.
 
 The loop copies the receipt slice at each step. Keep outputs small and
 limit the number of decisions. Callbacks shared by concurrent runs must
 be safe for concurrent use.
+
+## Running controls
+
+`Run` and `RunWith` share one loop. A run admits at most `MaxSteps` model
+decisions and `MaxCalls` tool requests. Follow-ups share those budgets.
+The loop checks every ID and name in the batch before the first dispatch.
+A duplicate, an invalid request or a batch exceeding the remaining budget
+prevents the entire batch from starting. Skipped calls consume their IDs
+and call budget. Execution is sequential. Earlier writes are never undone
+because a later call failed.
+
+The host owns the channels. Polls are nonblocking, ignore blanks, and take
+at most one nonblank item per poll. A closed channel drains its buffered
+values. Corrections are checked before decisions and dispatches and before
+accepting an answer when another step is available. They can replace a stale
+answer or skip pending calls. They do not interrupt an in-flight callback.
+Use context cancellation when an operation needs to stop.
+
+A follow-up is accepted only after a natural answer with another step
+available. On an error, cancellation or exhausted budget, unconsumed items
+stay in their channels. `Result.Inputs` records accepted text, the number
+of prior receipts and, for follow-ups, the answer just completed.
+`Turn.Inputs` and `Turn.Receipts` are snapshots. Keep them private.
+
+`OnEvent` runs synchronously, in order, and must return promptly. Use it
+for progress. It never receives prompts, tool arguments, results or opaque
+continuations. Treat call IDs and names as untrusted. Every normal return,
+including an error return, ends with one `RunFinished` event.
+
+| Event | Interpretation |
+| --- | --- |
+| `ModelStarted` | A decision step started. |
+| `ToolRequested` | One call is about to enter the executor. A correction or cancellation can still prevent it. |
+| `ToolConfirmed`, `ToolDenied`, `ToolUnconfirmed`, `ToolSkipped` | A receipt exists, permission was denied, the effect is unknown, or the call never started. |
+| `Steered`, `FollowedUp` | The run accepted a correction or a new task. |
+| `Answered` | One answer completed. A queued follow-up may still run. |
+| `RunFinished` | Inspect the outcome and the returned result. An uncertain effect takes priority over cancellation. |
 
 ## Authority and failure
 
@@ -65,9 +102,11 @@ native history back to the same `Step` and `Receipt` interface.
 | Responses | Output items, including returned reasoning items, plus `function_call_output` linked by `call_id` | `response.completed` with a completed response |
 | Messages | Assistant content blocks, including signatures, plus a user `tool_result` linked by `tool_use_id` | Closed content blocks, stop reason and `message_stop` |
 
-The adapters accept text and a single function call per decision. They
-reject incomplete responses, parallel calls, unknown tools and arguments
-that do not decode as JSON objects. The executor still validates the schema.
+The default accepts a single call per decision. With `AllowMultipleCalls`,
+the adapters validate the full set of tool names and JSON objects before
+returning a batch. The executor still validates each schema and permission.
+Adapters pair skipped requests with a skip marker so the next message can
+correct the task. A skip marker never becomes a confirmed receipt.
 Text in a tool-bearing response is never treated as a final answer.
 `OnText` receives provisional text and may abort by returning an error.
 
@@ -84,6 +123,7 @@ The [two-tool example](providers/loop_test.go) exercises three decisions
 over each protocol, with streaming both on and off. It checks that each
 request includes the previous calls and receipts once, in order.
 
+- [Run controls](control_test.go) and [batch protocol checks](providers/control_test.go)
 - [Execution loop](agent_test.go) and [file effects](approval_test.go)
 - [Chat Completions](providers/model_test.go) and [native protocol round trips](providers/protocol_test.go)
 - [Concurrent runs, cancellation and credential isolation](providers/guards_test.go)
