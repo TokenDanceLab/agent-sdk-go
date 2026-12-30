@@ -332,6 +332,13 @@ deciding whether to submit another prompt. Clients that have their own
 transcript can use `session/resume` without replay. Neither operation reruns
 tools or restores provider state.
 
+A client may opt into [reviewed creation](cmd/tdagent/README.md#review-a-new-go-file).
+The request ID and single-use grant belong to one proposal. A database intent
+precedes publication. A hard link publishes the validated bytes only at an
+unused path. The destination's file identity and digest must both match to
+confirm an interrupted operation. The write receipt is independent of the
+answer, so a canceled conversation cannot erase an acknowledged effect.
+
 ## How to verify
 
 The [two-tool example](providers/loop_test.go) exercises three decisions

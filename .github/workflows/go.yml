@@ -53,6 +53,7 @@ jobs:
       - run: go run ./examples/code
       - run: go run ./examples/recovery
       - run: go run ./examples/host
+      - run: go run ./examples/handoff
       - name: Build the editor command
         shell: bash
         run: go build -o "$RUNNER_TEMP/" ./cmd/tdagent

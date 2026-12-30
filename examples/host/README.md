@@ -5,7 +5,7 @@ the answer but the client loses its connection. The application uses the
 request ID to recover the original answer without paying for another call.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/host@v0.5.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/host@v0.6.0
 ```
 
 The [example](main.go) uses an in-memory store and a simulated service.

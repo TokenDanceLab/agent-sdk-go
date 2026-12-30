@@ -3,7 +3,7 @@
 Install with Go 1.27.5 or newer.
 
 ```sh
-go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.5.0
+go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.6.0
 ```
 
 Alternatively, build from the repository root and configure an [Agent Client Protocol](https://agentclientprotocol.com/protocol/initialization)
@@ -46,8 +46,8 @@ The provider receives the prompt, prior successful exchanges in this session
 and requested tool results. Share only directories suitable for that provider.
 The tools can search and read small Go files under the session directory.
 They exclude dot-prefixed paths, symlinks, `vendor` and `node_modules`.
-There are no writes, shell commands or MCP servers. Resource links are
-passed as text references and never fetched.
+Project access is read-only by default. The command has no shell tools or
+MCP servers. Resource links are passed as text references and never fetched.
 
 ## Reopen a conversation
 
@@ -107,3 +107,38 @@ The API key is never used as a session identifier.
 
 From a checkout, run `go test -count=1 ./cmd/tdagent` for the subprocess
 and local HTTP tests.
+
+## Review a new Go file
+
+To let the model propose a file, supply a [private session directory](#reopen-a-conversation)
+and enable creation explicitly. Use a client that supports
+[ACP permission requests and diffs](https://agentclientprotocol.com/protocol/v1/tool-calls).
+
+```sh
+tdagent acp --session-dir "$sessions" --allow-create
+```
+
+Ask for a new file such as `sample.go`. The client receives the resolved
+absolute path and the complete proposed source. It may grant or reject this
+specific operation according to its permission settings. Each request needs
+a new decision. The agent waits at most two minutes.
+
+The `create_go_file` tool accepts up to 32 KiB of UTF-8 source. Use an ASCII
+letter followed by letters, numbers or underscores and the suffix `.go`.
+Only a new file in the project root is allowed. Existing files and subdirectories
+are outside the tool's scope. Creation is unavailable with `--offline`.
+
+After approval, the command stages the proposed bytes in the project and
+publishes the new name with a hard link. Use a local filesystem with hard-link
+support. Cancellation stops a pending approval. It cannot undo a completed
+write. A process crash can leave a hidden `.tdagent-*` staging file.
+
+A separate receipt in the private database records the last operation's ID,
+file name, identity and content digest. On `session/load` or `session/resume`,
+inspect `_meta["tokendancelab.com/lastCreate"]` when present. A matching
+destination can confirm a write even if the process exited before reporting
+success. `unknown` blocks additional writes in that session. Inspect the
+destination before deciding how to continue. Reopening never retries a write.
+
+To try the approval flows with a local HTTP fixture, run
+`go test -v -run TestCreatePermission ./cmd/tdagent` from a checkout.

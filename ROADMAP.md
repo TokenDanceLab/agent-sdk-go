@@ -1,7 +1,8 @@
 # Roadmap
 
-## Review edits before writing
+## Review changes to existing files
 
-Show an editor the proposed file changes and require approval for the exact
-operation. Test rejection, cancellation and stale permissions before enabling
-write tools. An interrupted write must remain reconcilable at its destination.
+Let an editor compare a proposed replacement with the exact version it
+opened. Require a destination that can conditionally apply the change.
+If the file or buffer changed during review, show a fresh diff and ask
+again. A lost acknowledgement must be verifiable without rewriting the file.

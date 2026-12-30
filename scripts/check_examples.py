@@ -52,7 +52,7 @@ def main():
 
         if release:
             os.environ["GOBIN"] = str(base / "bin")
-            for name in ("lookup", "steer", "host"):
+            for name in ("lookup", "steer", "host", "handoff"):
                 go(base, "run", f"{MODULE}/examples/{name}@{release}")
             go(base, "install", f"{MODULE}/cmd/tdagent@{release}")
 
