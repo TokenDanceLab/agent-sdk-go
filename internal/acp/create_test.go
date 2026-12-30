@@ -60,8 +60,14 @@ func TestInterruptedCreate(t *testing.T) {
 				t.Fatal(err, string(out))
 			}
 			path := filepath.Join(dir, "sample.go")
-			info, err := os.Stat(path)
+			// Stat a handle before replacing the path. Windows may obtain the
+			// ID for a path-based FileInfo only when SameFile is called.
+			original, err := os.Open(path)
 			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := original.Stat()
+			if err = errors.Join(err, original.Close()); err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
