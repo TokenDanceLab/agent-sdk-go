@@ -227,12 +227,29 @@ func (r *checkpoint) valid() bool {
 		}
 		ids[id] = true
 	}
-	take := func(c Call) bool {
-		if !ids[c.ID] || strings.TrimSpace(c.Name) == "" {
+	takeID := func(id string) bool {
+		if !ids[id] {
 			return false
 		}
-		delete(ids, c.ID)
+		delete(ids, id)
 		return true
+	}
+	for _, tr := range r.Result.Transfers {
+		for _, id := range tr.Skipped {
+			if !takeID(id) {
+				return false
+			}
+		}
+	}
+	if r.Intent != nil && r.InFlight == 0 {
+		for _, id := range r.Intent.Skipped {
+			if !takeID(id) {
+				return false
+			}
+		}
+	}
+	take := func(c Call) bool {
+		return strings.TrimSpace(c.Name) != "" && takeID(c.ID)
 	}
 	for _, item := range r.Result.Receipts {
 		if !take(item.Call) {

@@ -157,7 +157,31 @@ func (r *checkpoint) validHandoffs() bool {
 	if r.Policy&hosted == 0 || !r.Result.validTransfers() {
 		return false
 	}
+	// Each acknowledged transfer tool has exactly one visibility boundary.
+	n := 0
+	for i, receipt := range r.Result.Receipts {
+		if receipt.Call.Name != r.HandoffTool {
+			continue
+		}
+		if n >= len(r.Result.Transfers) || r.Result.Transfers[n].AfterReceipts != i+1 {
+			return false
+		}
+		n++
+	}
+	if n != len(r.Result.Transfers) {
+		return false
+	}
 	if r.Intent == nil {
+		for _, c := range r.Waiting[:r.InFlight] {
+			if c.Name == r.HandoffTool {
+				return false
+			}
+		}
+		for _, c := range r.Unresolved() {
+			if c.Name == r.HandoffTool {
+				return false
+			}
+		}
 		return true
 	}
 	if !r.Intent.Handoff.valid() || r.Intent.Step != r.Result.Steps || r.Intent.AfterInputs != len(r.Result.Inputs) || r.Intent.AfterReceipts != 0 {
@@ -167,6 +191,14 @@ func (r *checkpoint) validHandoffs() bool {
 	switch {
 	case r.InFlight == 1 && r.Result.Unconfirmed == nil:
 		c = r.Waiting[0]
+		if len(r.Intent.Skipped) != len(r.Waiting)-1 {
+			return false
+		}
+		for i, call := range r.Waiting[1:] {
+			if r.Intent.Skipped[i] != call.ID {
+				return false
+			}
+		}
 	case r.InFlight == 0 && len(r.Waiting) == 0 && r.Result.Unconfirmed != nil && len(r.Result.AdditionalUnconfirmed) == 0:
 		c = *r.Result.Unconfirmed
 	default:

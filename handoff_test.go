@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/TokenDanceLab/agent-sdk-go"
@@ -316,5 +317,50 @@ func TestCorrectionDuringTransferPlan(t *testing.T) {
 	r, err := a.RunWith(t.Context(), "start", agents.Controls{Host: h, Steer: steer})
 	if err != nil || r.Text != "stay here" || len(r.Transfers) != 0 {
 		t.Fatal(r, err)
+	}
+}
+
+func TestRejectContradictoryTransfer(t *testing.T) {
+	for _, fault := range []string{"lost intent", "missing receipt boundary", "retired call in queue"} {
+		t.Run(fault, func(t *testing.T) {
+			store := new(faultStore)
+			s, err := agents.OpenSession(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			a := agents.Agent{Model: func(context.Context, agents.Turn) (agents.Step, error) { return transferBatch(), nil }, Execute: func(context.Context, agents.Call) (string, error) {
+				if fault == "lost intent" {
+					store.fail = true
+				}
+				cancel()
+				return "ack", nil
+			}}
+			if _, err = s.RunWith(ctx, a, "private", agents.Controls{Host: routing(answerAgent("ok"))}); err == nil {
+				t.Fatal("expected interruption")
+			}
+			s.Close()
+			var state map[string]any
+			if err := json.Unmarshal(store.cursor, &state); err != nil {
+				t.Fatal(err)
+			}
+			run := state["Run"].(map[string]any)
+			switch fault {
+			case "lost intent":
+				delete(run, "Intent")
+			case "missing receipt boundary":
+				delete(run["Result"].(map[string]any), "Transfers")
+			case "retired call in queue":
+				run["Waiting"] = transferBatch().Calls[1:]
+			}
+			store.cursor, err = json.Marshal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := agents.OpenSession(store); !errors.Is(err, agents.ErrSessionData) {
+				t.Fatal("accepted contradictory transfer", err)
+			}
+		})
 	}
 }
