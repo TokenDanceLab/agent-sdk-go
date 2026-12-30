@@ -1,0 +1,9 @@
+.local/
+.worktrees/
+.env
+.env.*
+*.test
+*.test.exe
+/coverage.out
+/tdagent
+/tdagent.exe
