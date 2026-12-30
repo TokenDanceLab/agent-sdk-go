@@ -4,23 +4,20 @@ package acp
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
-	"github.com/TokenDanceLab/agent-sdk-go"
 	"github.com/TokenDanceLab/agent-sdk-go/providers"
 )
 
 type Config struct {
-	Offline  bool
-	Protocol providers.Protocol
+	SessionDir string
+	Offline    bool
+	Protocol   providers.Protocol
 }
 
 type object map[string]any
@@ -30,13 +27,6 @@ type request struct {
 	ID      jsontext.Value `json:"id"`
 	Method  string         `json:"method"`
 	Params  jsontext.Value `json:"params"`
-}
-
-type session struct {
-	root    *os.Root
-	history agents.Conversation
-	cancel  context.CancelFunc // owned by the input loop
-	running bool
 }
 
 type server struct {
@@ -54,6 +44,13 @@ type server struct {
 }
 
 func (c Config) Serve(in io.Reader, out io.Writer) error {
+	if c.SessionDir != "" {
+		dir, err := storagePath(c.SessionDir)
+		if err != nil {
+			return err
+		}
+		c.SessionDir = dir
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	s := server{cfg: c, ctx: ctx, stop: stop, out: make(chan object), written: make(chan error, 1)}
 	// A client can stop draining stdout before closing stdin. Keep the OS
@@ -76,7 +73,7 @@ func (c Config) Serve(in io.Reader, out io.Writer) error {
 	stop()
 	s.workers.Wait()
 	for _, sess := range s.sessions {
-		sess.root.Close()
+		sess.close()
 	}
 	return errors.Join(lines.Err(), s.err)
 }
@@ -153,27 +150,17 @@ func (s *server) handle(line []byte) {
 			return
 		}
 		s.sessions = make(map[string]*session)
+		caps := object{"loadSession": false}
+		if s.cfg.SessionDir != "" {
+			caps["loadSession"] = true
+			caps["sessionCapabilities"] = object{"resume": object{}}
+		}
 		s.send(object{"id": r.ID, "result": object{
-			"protocolVersion": 1, "agentCapabilities": object{"loadSession": false},
+			"protocolVersion": 1, "agentCapabilities": caps,
 			"authMethods": []string{},
 		}})
-	case "session/new":
-		var p struct {
-			Cwd     string           `json:"cwd"`
-			Servers []jsontext.Value `json:"mcpServers"`
-		}
-		if json.Unmarshal(r.Params, &p) != nil || !filepath.IsAbs(p.Cwd) || len(p.Servers) != 0 {
-			s.fail(r.ID, -32602, "Expected an absolute cwd and no MCP servers")
-			return
-		}
-		root, err := os.OpenRoot(p.Cwd)
-		if err != nil {
-			s.fail(r.ID, -32602, "Cannot open cwd as a directory")
-			return
-		}
-		id := rand.Text()
-		s.sessions[id] = &session{root: root}
-		s.send(object{"id": r.ID, "result": object{"sessionId": id}})
+	case "session/new", "session/load", "session/resume":
+		s.open(r)
 	case "session/prompt":
 		var p struct {
 			ID     string  `json:"sessionId"`
@@ -186,6 +173,10 @@ func (s *server) handle(line []byte) {
 		sess := s.sessions[p.ID]
 		if sess == nil {
 			s.fail(r.ID, -32002, "Session not found")
+			return
+		}
+		if sess.db != nil && !sess.present() {
+			s.fail(r.ID, -32002, "Session directory changed")
 			return
 		}
 		if sess.running {

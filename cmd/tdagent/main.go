@@ -12,7 +12,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "acp" {
-		fmt.Fprintln(os.Stderr, "usage: tdagent acp [--offline] [--protocol responses|chat|messages]")
+		fmt.Fprintln(os.Stderr, "usage: tdagent acp [--offline] [--session-dir PATH] [--protocol responses|chat|messages]")
 		if len(os.Args) == 2 && (os.Args[1] == "-h" || os.Args[1] == "--help") {
 			return
 		}
@@ -21,8 +21,9 @@ func main() {
 	flags := flag.NewFlagSet("tdagent acp", flag.ExitOnError)
 	offline := flags.Bool("offline", false, "use a scripted echo without network or tools")
 	protocol := flags.String("protocol", "responses", "responses, chat, or messages")
+	dir := flags.String("session-dir", "", "save completed conversations in a private absolute directory outside the project")
 	flags.Parse(os.Args[2:])
-	cfg := acp.Config{Offline: *offline, Protocol: providers.Protocol(*protocol)}
+	cfg := acp.Config{SessionDir: *dir, Offline: *offline, Protocol: providers.Protocol(*protocol)}
 	switch cfg.Protocol {
 	case providers.Responses, providers.ChatCompletions, providers.Messages:
 	default:

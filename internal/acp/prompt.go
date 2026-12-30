@@ -15,16 +15,9 @@ import (
 )
 
 func (s *server) prompt(ctx context.Context, sess *session, id jsontext.Value, sessionID, prompt string) {
-	update := func(event object) error {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		s.send(object{"method": "session/update", "params": object{"sessionId": sessionID, "update": event}})
-		return s.err
-	}
-	answer, err := s.cfg.run(ctx, sess, prompt, update)
+	var turn transcriptTurn
+	turn.Question = prompt
+	err := s.cfg.run(ctx, sess, &turn, func(event object) error { return s.update(ctx, sessionID, event) })
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -45,17 +38,18 @@ func (s *server) prompt(ctx context.Context, sess *session, id jsontext.Value, s
 		// Do not copy provider responses, credentials or local paths to the wire.
 		s.fail(id, -32603, "Agent run failed")
 		return
-	default:
-		sess.history.Exchanges = append(sess.history.Exchanges, agents.Exchange{Question: prompt, Answer: answer})
+	case sess.commit(turn) != nil:
+		s.fail(id, -32603, "Could not save this turn")
+		return
 	}
 	s.send(object{"id": id, "result": object{"stopReason": reason}})
 }
 
-func (c Config) run(ctx context.Context, sess *session, prompt string, update func(object) error) (string, error) {
+func (c Config) run(ctx context.Context, sess *session, turn *transcriptTurn, update func(object) error) error {
 	var streamed strings.Builder
 	emit := func(text string) error {
 		streamed.WriteString(text)
-		return update(object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": text}})
+		return update(chunk("agent_message_chunk", text))
 	}
 	var agent agents.Agent
 	if c.Offline {
@@ -70,7 +64,7 @@ func (c Config) run(ctx context.Context, sess *session, prompt string, update fu
 		var err error
 		agent, err = providers.NewAgent(cfg, os.Getenv("AGENT_API_KEY"), project.Tools()...)
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
 	decide := agent.Model
@@ -80,33 +74,38 @@ func (c Config) run(ctx context.Context, sess *session, prompt string, update fu
 	}
 
 	// The executor is serial. Keep provider identifiers private to this run.
-	var toolID string
+	var tool toolNotice
 	controls := agents.Controls{OnEvent: func(e agents.Event) {
 		switch e.Kind {
 		case agents.ModelStarted:
 			streamed.Reset()
 		case agents.ToolRequested:
-			toolID = rand.Text()
-			update(object{"sessionUpdate": "tool_call", "toolCallId": toolID, "title": e.Tool, "kind": e.Tool, "status": "in_progress"})
+			tool = toolNotice{ID: rand.Text(), Name: e.Tool, Preamble: streamed.String()}
+			streamed.Reset()
+			update(tool.start())
 		case agents.ToolConfirmed:
-			update(object{"sessionUpdate": "tool_call_update", "toolCallId": toolID, "status": "completed"})
+			if sess.db != nil {
+				turn.Tools = append(turn.Tools, tool)
+			}
+			update(tool.finish("completed"))
 		case agents.ToolDenied, agents.ToolUnconfirmed:
-			update(object{"sessionUpdate": "tool_call_update", "toolCallId": toolID, "status": "failed"})
+			update(tool.finish("failed"))
 		}
 	}}
-	result, err := agent.RunWith(ctx, prompt, controls)
+	result, err := agent.RunWith(ctx, turn.Question, controls)
 	if err != nil {
-		return "", err
+		return err
 	}
 	// Responses can supply the final text in the terminal event alone.
 	tail, ok := strings.CutPrefix(result.Text, streamed.String())
 	if !ok {
-		return "", providers.ErrResponse
+		return providers.ErrResponse
 	}
 	if tail != "" {
 		err = emit(tail)
 	}
-	return result.Text, err
+	turn.Answer = result.Text
+	return err
 }
 
 // Split the scripted decision so even a short prompt can be cancelled after

@@ -36,8 +36,11 @@ type frame struct {
 		Message string
 	}
 	Result struct {
-		ProtocolVersion       int
-		AgentCapabilities     struct{ LoadSession *bool }
+		ProtocolVersion   int
+		AgentCapabilities struct {
+			LoadSession         *bool
+			SessionCapabilities struct{ Resume *struct{} }
+		}
 		SessionID, StopReason string
 	}
 	Params struct {
