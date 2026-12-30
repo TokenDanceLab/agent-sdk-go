@@ -47,6 +47,16 @@ func (a Agent) dispatch(ctx context.Context, x *execution) error {
 				return err
 			}
 		}
+		if took, err := x.guard(ctx, BeforeTools, step, group, nil); took || err != nil {
+			return err
+		}
+		// Authorization may have waited while the user changed course.
+		if took, err := x.take(ctx, step, ""); took || err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// Publish intent before the first possible effect, never after it.
 		x.InFlight = len(group)
 		if err := x.save(); err != nil {
@@ -80,7 +90,7 @@ type outcome struct {
 
 func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) error {
 	if len(calls) == 1 {
-		out, err := a.execute(ctx, x.RunID, calls[0])
+		out, err := a.execute(ctx, x, calls[0])
 		return x.record(calls, []outcome{{output: out, err: err}})
 	}
 	results := make([]outcome, len(calls))
@@ -88,7 +98,7 @@ func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) err
 	for i, c := range calls {
 		wg.Go(func() {
 			defer func() { results[i].panicValue = recover() }()
-			results[i].output, results[i].err = a.execute(ctx, x.RunID, c)
+			results[i].output, results[i].err = a.execute(ctx, x, c)
 		})
 	}
 	wg.Wait()
@@ -100,12 +110,12 @@ func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) err
 	return x.record(calls, results)
 }
 
-func (a Agent) execute(ctx context.Context, runID string, c Call) (string, error) {
-	if runID != "" {
+func (a Agent) execute(ctx context.Context, x *execution, c Call) (string, error) {
+	if x.session != nil {
 		if err := ctx.Err(); err != nil {
 			return "", errors.Join(ErrDenied, err)
 		}
-		ctx = context.WithValue(ctx, operationKey{}, runID+"/"+c.ID)
+		ctx = context.WithValue(ctx, operationKey{}, x.RunID+"/"+c.ID)
 	}
 	return a.Execute(ctx, c)
 }

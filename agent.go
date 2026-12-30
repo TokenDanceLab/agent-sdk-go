@@ -11,8 +11,10 @@ package agents
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	"errors"
+
 	"slices"
 	"strings"
 )
@@ -57,6 +59,8 @@ type Agent struct {
 
 // Turn is a snapshot of the prompt and confirmed receipts, in request order.
 type Turn struct {
+	// Messages is a transient host projection. It is never persisted.
+	Messages []Message `json:"-"`
 	// History contains only the selected branch's prior messages and summary.
 	History Conversation
 	// Recovered indicates receipts restored without a private continuation.
@@ -92,9 +96,12 @@ type Receipt struct {
 	Output string
 }
 
-// Result retains confirmed receipts even on error. Text is final only on success.
+// Result retains confirmed receipts even on error. Text is final on success
+// and when only a post-commit notification failed (ErrAfterCommit).
 // Reconcile Unconfirmed and AdditionalUnconfirmed before retrying.
 type Result struct {
+	// Attempts records model delivery separately from the final answer.
+	Attempts []Attempt `json:",omitempty"`
 	// Steps counts model decisions started, including failed requests.
 	Steps int
 	// Inputs preserves earlier answers and the messages the run consumed.
@@ -117,10 +124,15 @@ func (a Agent) Run(ctx context.Context, prompt string) (Result, error) {
 // An executor that has started retains responsibility for its outcome.
 // All inputs share the same step budget, call budget and call ID namespace.
 func (a Agent) RunWith(ctx context.Context, prompt string, c Controls) (Result, error) {
-	x := execution{checkpoint: &checkpoint{Pending: Pending{Prompt: prompt}}, control: c}
+	x := execution{checkpoint: &checkpoint{Pending: Pending{Prompt: prompt, RunID: rand.Text()}}, control: c}
 	err := a.defaults()
 	if err == nil {
+		x.MaxSteps, x.MaxCalls = a.MaxSteps, a.MaxCalls
+		x.Policy = c.Host.policy()
 		err = a.loop(ctx, &x)
+		if err == nil {
+			err = c.committed(x.Result, x.RunID)
+		}
 	}
 	c.finish(x.Result, err)
 	return x.Result, err
@@ -141,10 +153,12 @@ func (a *Agent) defaults() error {
 
 type execution struct {
 	*checkpoint
-	control  Controls
-	session  *Session
-	history  Conversation
-	resuming bool
+	control        Controls
+	session        *Session
+	history        Conversation
+	resuming       bool
+	observerFailed bool
+	projection     []Message
 }
 
 func (x *execution) save() error {
@@ -158,6 +172,9 @@ func (x *execution) take(ctx context.Context, step int, answer string) (bool, er
 	if !x.control.take(ctx, &x.Result, answer) {
 		return false, nil
 	}
+	return x.acceptInput(step, answer)
+}
+func (x *execution) acceptInput(step int, answer string) (bool, error) {
 	x.Answer = ""
 	waiting := x.Waiting
 	x.Waiting = nil
@@ -174,120 +191,136 @@ func (x *execution) take(ctx context.Context, step int, answer string) (bool, er
 	return true, nil
 }
 
+// The model and tool executors share a single checkpoint. A restored answer
+// or tool batch is consumed directly, without calling Model or replaying deltas.
 func (a Agent) loop(ctx context.Context, x *execution) error {
 	var continuation any
-	seen := make(map[string]bool, len(x.Seen))
-	for _, id := range x.Seen {
-		seen[id] = true
+
+	if x.Policy != 0 {
+		if err := x.save(); err != nil {
+			return err
+		}
 	}
 	if len(x.Waiting) > 0 {
-		// A stored suffix may belong to a mixed batch whose write is done.
+		if x.ReplayCheck {
+			for _, call := range x.Waiting {
+				if a.reissuesWrite(x, call) {
+					return ErrDuplicateCall
+				}
+			}
+			x.ReplayCheck = false
+		}
 		pending := a
 		pending.MaxParallelReads = 1
 		if err := pending.dispatch(ctx, x); err != nil {
 			return err
 		}
 	}
-	for number := x.Result.Steps + 1; number <= a.MaxSteps; number++ {
+	if x.Answer != "" {
+		if accepted, err := x.final(ctx); err != nil || accepted {
+			return err
+		}
+	}
+	for n := x.Result.Steps + 1; n <= a.MaxSteps; n++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := x.take(ctx, number, ""); err != nil {
+		if _, err := x.take(ctx, n, ""); err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		x.Result.Steps = number
-		if err := x.save(); err != nil {
-			return err
-		}
-		x.control.emit(ModelStarted, number, Call{})
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		step, err := a.Model(ctx, Turn{
-			Prompt:       x.Prompt,
-			History:      x.history.clone(),
-			Recovered:    x.resuming && continuation == nil,
-			Receipts:     slices.Clone(x.Result.Receipts),
-			Inputs:       slices.Clone(x.Result.Inputs),
-			Continuation: continuation,
-		})
+		t, err := x.prepare(ctx, n, continuation)
 		if err != nil {
 			return err
 		}
+		continuation = t.Continuation
+		step, err := a.request(ctx, x, n, t)
+		if err != nil {
+			return err
+		}
+		if len(x.Waiting) != 0 {
+			continuation = step.Continuation
+			if err := a.dispatch(ctx, x); err != nil {
+				return err
+			}
+			continue
+		}
+		if n < a.MaxSteps {
+			if took, err := x.take(ctx, n, ""); err != nil {
+				return err
+			} else if took {
+				continue
+			}
+		}
+		x.control.emit(Answered, n, Call{})
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if len(step.Calls) == 0 {
-			if strings.TrimSpace(step.Text) == "" {
-				return ErrInvalidStep
-			}
-			if number < a.MaxSteps {
-				if took, err := x.take(ctx, number, ""); err != nil {
-					return err
-				} else if took {
-					continue
-				}
-			}
-			if x.session != nil {
-				x.Answer = step.Text
-				if err := x.save(); err != nil {
-					return err
-				}
-			}
-			x.control.emit(Answered, number, Call{})
-			if err := ctx.Err(); err != nil {
+		if n < a.MaxSteps {
+			if took, err := x.take(ctx, n, step.Text); err != nil {
 				return err
-			}
-			if number < a.MaxSteps {
-				if took, err := x.take(ctx, number, step.Text); err != nil {
-					return err
-				} else if took {
-					continuation = step.Continuation
-					continue
-				}
-			}
-			x.Result.Text = step.Text
-			return nil
-		}
-		if step.Text != "" {
-			return ErrInvalidStep
-		}
-		if number == a.MaxSteps {
-			return ErrStepLimit
-		}
-		if len(step.Calls) > a.MaxCalls-len(seen) {
-			return ErrCallLimit
-		}
-		for _, call := range step.Calls {
-			if strings.TrimSpace(call.ID) == "" || strings.TrimSpace(call.Name) == "" {
-				return ErrInvalidStep
-			}
-			if x.resuming && a.reissuesWrite(x, call) {
-				return ErrDuplicateCall
-			}
-			if seen[call.ID] {
-				return ErrDuplicateCall
-			}
-			seen[call.ID] = true
-		}
-		if x.session != nil {
-			for _, call := range step.Calls {
-				x.Seen = append(x.Seen, call.ID)
+			} else if took {
+				continuation = step.Continuation
+				continue
 			}
 		}
-		x.Waiting = slices.Clone(step.Calls)
-		if err := x.save(); err != nil {
-			return err
-		}
-		continuation = step.Continuation
-		if err := a.dispatch(ctx, x); err != nil {
+		if accepted, err := x.final(ctx); err != nil || accepted {
 			return err
 		}
 	}
 	return ErrStepLimit
+}
+
+func (x *execution) final(ctx context.Context) (bool, error) {
+	if took, err := x.guard(ctx, BeforeCommit, x.Result.Steps, nil, nil); err != nil || took {
+		return false, err
+	}
+	if x.Result.Steps < x.MaxSteps {
+		if took, err := x.take(ctx, x.Result.Steps, ""); err != nil || took {
+			return false, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	x.Result.Text = x.Answer
+	return true, nil
+}
+
+func (r *checkpoint) acceptDecision(step Step) error {
+	if len(step.Calls) == 0 {
+		if strings.TrimSpace(step.Text) == "" {
+			return ErrInvalidStep
+		}
+		r.Answer = step.Text
+		return nil
+	}
+	if step.Text != "" {
+		return ErrInvalidStep
+	}
+	if r.Result.Steps >= r.MaxSteps {
+		return ErrStepLimit
+	}
+	if len(step.Calls) > r.MaxCalls-len(r.Seen) {
+		return ErrCallLimit
+	}
+	seen := make(map[string]bool, len(r.Seen)+len(step.Calls))
+	for _, id := range r.Seen {
+		seen[id] = true
+	}
+	for _, call := range step.Calls {
+		if strings.TrimSpace(call.ID) == "" || strings.TrimSpace(call.Name) == "" {
+			return ErrInvalidStep
+		}
+		if seen[call.ID] {
+			return ErrDuplicateCall
+		}
+		seen[call.ID] = true
+	}
+	for _, call := range step.Calls {
+		r.Seen = append(r.Seen, call.ID)
+	}
+	r.Waiting = slices.Clone(step.Calls)
+	return nil
 }
 
 // Match replayed requests even when a provider rewrites JSON whitespace or

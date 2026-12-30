@@ -41,6 +41,15 @@ func TestRunKeepsOrderedReceiptsAndIsolatesSnapshots(t *testing.T) {
 		{Call: request("a").Calls[0], Output: "ticket-a"},
 		{Call: request("b").Calls[0], Output: "ticket-b"},
 	}}
+	if len(got.Attempts) != 3 {
+		t.Fatalf("attempts: %+v", got.Attempts)
+	}
+	for i, a := range got.Attempts {
+		if a.Step != i+1 || a.Status != agents.ModelConfirmed || a.Report.Usage != nil {
+			t.Fatal(a)
+		}
+	}
+	got.Attempts = nil
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Run = %+v, %v", got, err)
 	}

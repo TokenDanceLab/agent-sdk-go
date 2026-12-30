@@ -24,7 +24,9 @@ type cursor struct {
 }
 
 type checkpoint struct {
-	Answer string
+	ReplayCheck bool
+	Policy      policy
+	Answer      string
 	Pending
 	MaxSteps, MaxCalls int
 	Seen               []string
@@ -33,6 +35,10 @@ type checkpoint struct {
 }
 
 func cloneResult(r Result) Result {
+	r.Attempts = slices.Clone(r.Attempts)
+	for i := range r.Attempts {
+		r.Attempts[i].Report = r.Attempts[i].Report.clone()
+	}
 	r.Inputs = slices.Clone(r.Inputs)
 	r.Receipts = slices.Clone(r.Receipts)
 	r.AdditionalUnconfirmed = slices.Clone(r.AdditionalUnconfirmed)
@@ -87,7 +93,7 @@ func (s *Session) load() error {
 	if head == nil && len(rows) == 0 {
 		return nil
 	}
-	if json.Unmarshal(head, &s.cursor) != nil || s.cursor.Version != 1 || s.cursor.Head > uint64(len(rows)) {
+	if json.Unmarshal(head, &s.cursor) != nil || (s.cursor.Version != 1 && s.cursor.Version != 2) || s.cursor.Head > uint64(len(rows)) {
 		return ErrSessionData
 	}
 	for i, b := range rows {
@@ -122,7 +128,7 @@ func (s *Session) ancestor(at, want uint64) bool {
 
 // Mutations hold writer. Readers see only committed snapshots.
 func (s *Session) commit(head uint64, run *checkpoint, entry *Entry) error {
-	c := cursor{Version: 1, Head: head, Run: run.clone()}
+	c := cursor{Version: 2, Head: head, Run: run.clone()}
 	if entry != nil {
 		entry.ID = uint64(len(s.entries)) + 1
 		entry.Parent = head
@@ -172,6 +178,22 @@ func (r *checkpoint) valid() bool {
 		return false
 	}
 	if (r.Result.Unconfirmed == nil && len(r.Result.AdditionalUnconfirmed) > 0) || (r.Answer != "" && (len(r.Waiting) > 0 || r.Result.Unconfirmed != nil)) {
+		return false
+	}
+	last := 0
+	for _, a := range r.Result.Attempts {
+		if a.Step <= last || a.Step > r.Result.Steps || a.ID != fmt.Sprintf("%s:model:%d", r.RunID, a.Step) {
+			return false
+		}
+		last = a.Step
+	}
+	if r.Policy & ^(hosted|authorized|projected) != 0 {
+		return false
+	}
+	if r.Policy != 0 && last > 0 && r.latest().Status == ModelUnknown && r.OpenAttempt == "" {
+		return false
+	}
+	if r.OpenAttempt != "" && (r.Policy == 0 || len(r.Result.Attempts) == 0 || r.latest().ID != r.OpenAttempt || r.latest().Status != ModelUnknown || r.Answer != "" || len(r.Waiting) > 0 || r.Result.Unconfirmed != nil) {
 		return false
 	}
 	ids := make(map[string]bool, len(r.Seen))

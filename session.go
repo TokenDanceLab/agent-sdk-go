@@ -3,11 +3,8 @@ package agents
 import (
 	"context"
 	"crypto/rand"
-
 	"errors"
-
 	"slices"
-
 	"sync"
 )
 
@@ -48,6 +45,8 @@ type Entry struct {
 // Pending describes an interrupted turn. RunID scopes each call ID to
 // one operation. Result.Unconfirmed lists the first unresolved operation.
 type Pending struct {
+	// OpenAttempt requires ResolveModel before a hosted session can continue.
+	OpenAttempt   string `json:",omitempty"`
 	RunID, Prompt string
 	Result        Result
 }
@@ -149,6 +148,12 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 		if r == nil {
 			return Result{}, ErrNoPending
 		}
+		if r.OpenAttempt != "" {
+			return r.Result, ErrModelUnresolved
+		}
+		if r.Policy&c.Host.policy() != r.Policy {
+			return r.Result, ErrHostRequired
+		}
 		if r.InFlight > 0 || r.Result.Unconfirmed != nil {
 			return s.Pending().Result, ErrUnresolved
 		}
@@ -156,6 +161,9 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 			return r.Result, ErrWindow
 		}
 		a.MaxSteps = min(a.MaxSteps, r.MaxSteps)
+		if r.Answer != "" {
+			a.MaxSteps = max(a.MaxSteps, r.Result.Steps)
+		}
 		a.MaxCalls = min(a.MaxCalls, r.MaxCalls)
 		if r.Answer == "" && r.Result.Steps >= a.MaxSteps {
 			return r.Result, ErrStepLimit
@@ -172,18 +180,27 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 		}
 		r = &checkpoint{Pending: Pending{RunID: rand.Text(), Prompt: prompt}}
 	}
+	// A legacy, non-hosted run can have an unknown outcome without an
+	// enforceable intent. Upgrading it must not silently retry that request.
+	if resume && r.Policy == 0 && c.Host != nil && len(r.Result.Attempts) > 0 && r.latest().Status == ModelUnknown {
+		r.Policy = c.Host.policy()
+		r.OpenAttempt = r.latest().ID
+		if err := s.commit(s.cursor.Head, r, nil); err != nil {
+			return r.Result, err
+		}
+		return r.Result, ErrModelUnresolved
+	}
+	r.Policy = c.Host.policy()
 	r.MaxSteps, r.MaxCalls = a.MaxSteps, a.MaxCalls
 	x := execution{checkpoint: r, session: s, control: c, history: s.Context(), resuming: resume}
-	if r.Answer != "" {
-		r.Result.Text = r.Answer
-	} else {
-		err = a.loop(ctx, &x)
-	}
+	err = a.loop(ctx, &x)
 	res = r.Result
 	if err == nil {
 		e := Entry{RunID: r.RunID, Prompt: r.Prompt, Result: cloneResult(res)}
 		if err = s.commit(s.cursor.Head, nil, &e); err != nil {
 			res.Text = ""
+		} else {
+			err = c.committed(res, r.RunID)
 		}
 	}
 	return
@@ -208,6 +225,9 @@ func (s *Session) Discard(runID string, verifiedNoEffect ...Call) error {
 	p := s.Pending()
 	if p == nil || p.RunID != runID {
 		return ErrNoPending
+	}
+	if p.OpenAttempt != "" {
+		return ErrModelUnresolved
 	}
 	if !slices.Equal(p.Unresolved(), verifiedNoEffect) {
 		return ErrUnresolved

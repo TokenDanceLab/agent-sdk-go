@@ -12,6 +12,8 @@ import (
 // Use context cancellation to stop the run. Buffered inputs left after
 // return remain available to the host.
 type Controls struct {
+	// Host opts into dispatch guards, model delivery tracking and projection.
+	Host *Host
 	// Steer supplies corrections before the next decision or tool dispatch.
 	Steer <-chan string
 	// FollowUp supplies new work after a natural answer.
@@ -23,6 +25,7 @@ type Controls struct {
 // Input records a consumed user message. AfterAnswer is empty for a correction.
 // A follow-up preserves the answer that preceded it.
 type Input struct {
+	ID            string `json:",omitempty"`
 	Text          string
 	AfterAnswer   string
 	AfterReceipts int
@@ -48,6 +51,7 @@ const (
 type Outcome string
 
 const (
+	Paused       Outcome = "paused"
 	Completed    Outcome = "completed"
 	Canceled     Outcome = "canceled"
 	Failed       Outcome = "failed"
@@ -79,7 +83,11 @@ func (c Controls) finish(r Result, err error) {
 	}
 	var outcome Outcome
 	switch {
-	case r.Unconfirmed != nil:
+	case errors.Is(err, ErrAfterCommit):
+		outcome = Completed
+	case errors.Is(err, ErrPaused):
+		outcome = Paused
+	case r.Unconfirmed != nil || errors.Is(err, ErrModelUnresolved):
 		outcome = Unconfirmed
 	case err == nil:
 		outcome = Completed
