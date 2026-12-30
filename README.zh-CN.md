@@ -2,19 +2,23 @@
 
 [English](README.md) · [设计说明](DESIGN.md) · [路线图](ROADMAP.md)
 
-在 Go 应用里运行工具，处理用户中途改口，并核对哪些操作已经生效。核心包 `agents` 只使用标准库。可选的 `providers` 包通过 OpenAI 和 Anthropic 官方 Go 客户端接入同一套循环。
+用 Go 构建能调用工具的智能体。用户中途改口时，可以跳过还没开始的步骤，已完成的操作都有回执可查。
+
+核心包 `agents` 只依赖 Go 标准库。可选的 `providers` 包通过官方 Go 客户端接入 OpenAI 和 Anthropic。
 
 ## 试试中途改变计划
 
-使用 Go 1.27.5 或更高版本，在仓库根目录运行[离线示例](examples/steer/main.go)。
+用 Go 1.27.5 或更高版本，在空目录里试用 [v0.1.0](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.1.0)。首次运行时 Go 会下载 SDK。示例使用预设流程，无需模型或 API 密钥。
 
 ```sh
-go run ./examples/steer
+go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.1.0
 ```
 
-示例按预设流程提出保存和发布两个操作。保存完成后，应用收到“草稿先别发布”的指令。示例会检查临时目录中的文件，随后处理排队的总结请求。下面是输出中可以观察到的关键事件。
+在这个[示例](examples/steer/main.go)里，用户先让智能体保存并发布草稿，保存后又说“草稿先别发布”。程序会检查临时目录，确认只留下草稿，再处理排队的总结请求。输出中的 `tool_skipped publish` 表示发布操作已跳过。
 
 ```text
+1 model_started
+1 tool_requested save
 1 tool_confirmed save
 1 steered
 1 tool_skipped publish
@@ -27,11 +31,16 @@ go run ./examples/steer
 Draft saved. The draft is private.
 ```
 
-示例无需模型或密钥。如果想知道写入成功但回执丢失时会发生什么，可以运行[文件测试](approval_test.go)。返回结果会保留此前确认的回执，并指出需要核对的操作。
+## 在项目里安装
+
+在已有 Go 模块中运行以下命令。如果从空目录开始，先执行 `go mod init example.com/stock`。
 
 ```sh
-go test -v -run '^TestApprovedWrite$' .
+go get github.com/TokenDanceLab/agent-sdk-go@v0.1.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup
 ```
+
+[库存查询](examples/lookup/main.go)会输出 `paper in stock: 24`。上面的命令使用 [v0.1.0 的公开接口](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.1.0)。该版本按请求顺序逐个执行工具调用。仓库里的源码示例随 `main` 更新。
 
 ## 嵌入应用
 
@@ -47,7 +56,7 @@ if err != nil {
 fmt.Println(result.Text)
 ```
 
-完整函数见[可执行示例](example_test.go)和[库存查询](examples/lookup/main.go)。所有工具请求都通过 `Step.Calls` 提交，单个调用也放入列表。`MaxSteps` 限制模型决策次数，默认为 8。`MaxCalls` 限制整次运行接纳的工具请求总数，默认为 32。
+完整用法见[可执行示例](example_test.go)。所有工具请求都通过 `Step.Calls` 提交，单个调用也放入列表。`MaxSteps` 限制模型决策次数，默认为 8。`MaxCalls` 限制整次运行接纳的工具请求总数，默认为 32。
 
 ## 控制正在执行的任务
 
@@ -69,6 +78,8 @@ result, err := a.RunWith(ctx, prompt, controls)
 事件顺序、调用 ID 和取消语义见[设计说明](DESIGN.md)。
 
 ## 同时查询两项库存
+
+此示例需要包含并发读取功能的源码。已发布的 `v0.1.0` 只支持串行执行。
 
 纸张和墨水的库存可以同时查。如果同一批里还有预留库存的操作，就应该按顺序执行。应用可以这样声明哪些查询相互独立。
 
@@ -102,7 +113,7 @@ go test -run '^$' -bench BenchmarkStockHTTP ./examples/parallel
 
 [适配器示例](providers/example_test.go) 使用固定的 HTTP 测试响应。[在线示例](examples/live/main.go) 会把示例问题、工具定义和查询结果发给远端模型，可能产生费用。
 
-运行前，将 `AGENT_BASE_URL` 设为可信的 HTTPS 地址，包含 `/v1` 前缀。将 `AGENT_MODEL` 设为服务提供的模型名，通过密钥管理工具提供 `AGENT_API_KEY`。根据端点选择一种协议。
+运行前，将 `AGENT_BASE_URL` 设为可信的 HTTPS 地址，包含 `/v1` 前缀。将 `AGENT_MODEL` 设为服务提供的模型名，通过密钥管理工具提供 `AGENT_API_KEY`。选择与端点匹配的协议，在仓库根目录运行示例。
 
 ```sh
 go run ./examples/live -protocol responses -stream
@@ -112,7 +123,14 @@ go run ./examples/live -protocol responses -stream
 
 ## 参与开发
 
-要试用同级目录中的 SDK 副本，在调用方的 Go 模块里运行以下命令。这里的占位版本由本地路径解析。
+在仓库根目录运行草稿示例和[文件测试](approval_test.go)。测试演示了写入后丢失回执的情况，以及重试前该核对哪次操作。
+
+```sh
+go run ./examples/steer
+go test -v -run '^TestApprovedWrite$' .
+```
+
+如果正在开发 SDK，想让另一个项目试用同级目录中的源码，可以在该项目的 Go 模块里设置本地替换。这里的占位版本由本地路径解析。
 
 ```sh
 go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go
@@ -130,4 +148,8 @@ go test -run '^$' -bench BenchmarkRun -benchmem .
 
 基准只测执行循环开销，不包含网络和磁盘访问。修改行为时，请通过公开接口补充测试。请勿在问题、日志和测试数据中放入密钥、私人对话或客户数据。发现安全问题请通过[组织安全政策](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md)中的渠道私下报告。
 
-目前接口处于实验阶段，v1 之前可能调整。[Apache License 2.0](LICENSE)。
+目前接口处于实验阶段，v1 之前可能调整。
+
+## 许可
+
+本项目采用 [Apache License 2.0](LICENSE)。
