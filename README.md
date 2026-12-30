@@ -1,104 +1,160 @@
 # TokenDance Agent SDK for Go
 
-[简体中文](README.zh-CN.md) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
+[简体中文](README.zh-CN.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.1.0) · [Examples](examples/) · [Design](DESIGN.md) · [Roadmap](ROADMAP.md)
 
-Build a Go agent that calls tools and can change course mid-task.
-When a user changes their mind, keep receipts for completed actions
-and skip the work that is still pending.
+Build AI agents in Go with OpenAI, Anthropic, or your own model client.
+Give an agent access to your Go functions and a single call to `Run`
+can handle several rounds of tool use.
 
-The `agents` package uses only the Go standard library. The optional
-`providers` package connects to OpenAI and Anthropic through their
-official Go clients.
+```go
+agent := agents.Agent{Model: model, Execute: lookup}
+result, err := agent.Run(context.Background(), "Can we ship 30 packs of paper?")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(result.Text)
+```
 
-## Try a change of plan
+The model picks the item to check. The SDK calls `lookup` and sends
+the inventory count back to the model so it can answer the question.
 
-With Go 1.27.5 or newer, try [v0.1.0](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.1.0)
-in an empty directory. Go downloads the SDK on the first run. The example
-uses a scripted plan and needs no model or API key.
+> **Tool call** `stock({"item":"paper"})` → `24`
+>
+> **Example answer** We can ship 24 packs now. We need 6 more to fill the order.
+
+## Build the inventory agent
+
+Use Go 1.27.5 or newer. In a new directory, initialize a module and install
+[the SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.1.0)
+with its model adapters. In an existing module, skip the first line.
+
+```sh
+go mod init example.com/stock
+go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.1.0
+```
+
+This example uses the Responses API. Standard provider charges may apply.
+Set these environment variables before running it.
+
+| Variable | Value |
+| --- | --- |
+| `AGENT_BASE_URL` | Provider's HTTPS base URL, including `/v1` |
+| `AGENT_MODEL` | Model with tool calling support |
+| `AGENT_API_KEY` | API key for that provider |
+
+<details>
+<summary><strong>Copy the complete main.go</strong></summary>
+
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/TokenDanceLab/agent-sdk-go"
+	"github.com/TokenDanceLab/agent-sdk-go/providers"
+)
+
+func main() {
+	model, err := providers.New(providers.Config{
+		Protocol:     providers.Responses,
+		BaseURL:      os.Getenv("AGENT_BASE_URL"),
+		Model:        os.Getenv("AGENT_MODEL"),
+		Instructions: "Check stock before answering. Report any shortage.",
+		Tools: []providers.Tool{{
+			Name:        "stock",
+			Description: "Look up the number of packs available for an item.",
+			Parameters: json.RawMessage(`{
+				"type": "object",
+				"properties": {"item": {"type": "string", "enum": ["paper", "ink"]}},
+				"required": ["item"],
+				"additionalProperties": false
+			}`),
+		}},
+	}, os.Getenv("AGENT_API_KEY"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	agent := agents.Agent{Model: model, Execute: lookup}
+	result, err := agent.Run(context.Background(), "Can we ship 30 packs of paper?")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(result.Text)
+}
+
+func lookup(_ context.Context, call agents.Call) (string, error) {
+	var args map[string]string
+	if call.Name != "stock" || json.Unmarshal([]byte(call.Input), &args) != nil || len(args) != 1 {
+		return "", agents.ErrDenied
+	}
+	stock := map[string]string{"paper": "24", "ink": "6"}
+	count, ok := stock[args["item"]]
+	if !ok {
+		return "", agents.ErrDenied
+	}
+	return count, nil
+}
+```
+
+</details>
+
+Save the program as `main.go` and run `go run .`. Try changing the paper
+count from 24 to 36 and running it again. To connect your inventory
+service, replace the map in `lookup` with a query.
+
+**Try it without a key.** The [offline lookup](examples/lookup/main.go)
+uses a scripted model and prints `paper in stock: 24`.
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.1.0
+```
+
+## Connect a model
+
+The `providers` package uses the official OpenAI and Anthropic Go clients.
+Choose the protocol your endpoint supports. All three support streaming
+and tool calls.
+
+| Protocol | Go constant | Example flag | Endpoint |
+| --- | --- | --- | --- |
+| Chat Completions | `providers.ChatCompletions` | `chat` | `/v1/chat/completions` |
+| OpenAI Responses | `providers.Responses` | `responses` | `/v1/responses` |
+| Anthropic Messages | `providers.Messages` | `messages` | `/v1/messages` |
+
+Use `providers.Config.OnText` to show text as it arrives. The [streaming example](examples/live/main.go)
+uses the environment variables above to ask for the paper count.
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.1.0 -protocol responses -stream
+```
+
+Already have a model client? The [core package](example_test.go) uses
+only the Go standard library. Supply an `agents.Model` function that
+returns an answer or a list of tool calls.
+
+```sh
+go get github.com/TokenDanceLab/agent-sdk-go@v0.1.0
+```
+
+## Change course during a run
+
+A user asks to save and publish a draft, then decides to keep it private.
+With `RunWith`, the application can send a correction between tool calls.
+The agent keeps the saved draft and skips publication.
 
 ```sh
 go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.1.0
 ```
 
-The [planner](examples/steer/main.go) proposes saving a draft and publishing
-it. After the save, the user says “Keep the draft private.” The program
-checks that only the draft exists in a temporary directory, then handles
-a queued request for a summary. Look for `tool_skipped publish`.
-
-```text
-1 model_started
-1 tool_requested save
-1 tool_confirmed save
-1 steered
-1 tool_skipped publish
-2 model_started
-2 answered
-2 followed_up
-3 model_started
-3 answered
-3 run_finished completed
-Draft saved. The draft is private.
-```
-
-## Install in a Go project
-
-Run these commands in an existing Go module. If you are starting in an
-empty directory, run `go mod init example.com/stock` first.
-
-```sh
-go get github.com/TokenDanceLab/agent-sdk-go@v0.1.0
-go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup
-```
-
-The [stock lookup](examples/lookup/main.go) prints `paper in stock: 24`.
-These commands use the [v0.1.0 API](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.1.0),
-which runs tools one at a time in request order. The source examples in
-this repository track `main`.
-
-## Embed a turn
-
-Import `github.com/TokenDanceLab/agent-sdk-go` as `agents`. Your application
-supplies two functions. `Model` returns text or a batch of calls. `Execute`
-checks permission and performs the operation. Leave it unset to deny all
-tools.
-
-```go
-a := agents.Agent{Model: model, Execute: lookup, MaxSteps: 4}
-result, err := a.Run(ctx, "paper")
-if err != nil {
-    // Check receipts and all unconfirmed calls before retrying.
-    return err
-}
-fmt.Println(result.Text)
-```
-
-See the [runnable examples](example_test.go). Return tool requests in
-`Step.Calls`, even when the model asks for just one tool.
-`MaxSteps` limits model decisions and defaults to eight. `MaxCalls` limits
-admitted calls across the run and defaults to 32.
-
-## Control a running task
-
-Use `RunWith` to supply input channels and an event observer per run.
-The host owns the queues. Use buffered channels and keep the callback short.
-
-```go
-controls := agents.Controls{
-    Steer:    corrections,
-    FollowUp: nextTasks,
-    OnEvent:  func(e agents.Event) { fmt.Println(e.Step, e.Kind) },
-}
-result, err := a.RunWith(ctx, prompt, controls)
-```
-
-- **Steer** changes the next decision and skips pending calls. A tool
-  already executing can finish and return its receipt.
-- **FollowUp** waits for an answer and a spare model step. Unconsumed
-  requests stay in the host queue.
-- **Cancel** through the run context. Check `result.Unconfirmed` before
-  retrying a write. Progress stays in memory and cannot survive a restart.
-
-[Design](DESIGN.md) covers event order, call IDs and cancellation.
+The [offline example](examples/steer/main.go) uses `Steer` to change the
+current task and `FollowUp` to request a summary after the answer.
+`OnEvent` reports progress. Cancel the run through its context.
 
 ## Read two sources at once
 
@@ -109,8 +165,8 @@ Two stock checks can overlap. A stock check followed by a reservation
 should run in order. The application makes that choice.
 
 ```go
-a.MaxParallelReads = 2
-a.IsIndependentRead = func(c agents.Call) bool { return c.Name == "stock" }
+agent.MaxParallelReads = 2
+agent.IsIndependentRead = func(c agents.Call) bool { return c.Name == "stock" }
 ```
 
 Every call in the decision must qualify. Otherwise the whole batch runs
@@ -127,59 +183,16 @@ go run ./examples/parallel
 go test -run '^$' -bench BenchmarkStockHTTP ./examples/parallel
 ```
 
-## Choose a protocol
+## Further reading
 
-Set `providers.Config.Protocol` explicitly. The adapter sends each request
-to one endpoint. It never retries a tool call on another protocol.
+- [How the loop works](DESIGN.md) covers tool permissions, step limits and cancellation.
+- [Provider example](providers/example_test.go) shows how to test with a local HTTP fixture.
+- [File tests](approval_test.go) show how to handle a write that lost its acknowledgement.
 
-| Protocol | Go constant | Example flag | Endpoint |
-| --- | --- | --- | --- |
-| Chat Completions | `providers.ChatCompletions` | `chat` | `/v1/chat/completions` |
-| OpenAI Responses | `providers.Responses` | `responses` | `/v1/responses` |
-| Anthropic Messages | `providers.Messages` | `messages` | `/v1/messages` |
+<details>
+<summary>Contributing and local development</summary>
 
-All three support streaming and tool calls. Set
-`providers.Config.AllowMultipleCalls` to `true` to accept multiple tools
-in one decision. By default each decision may contain at most one call.
-The adapter setting alone keeps execution serial.
-The [adapter example](providers/example_test.go) uses an HTTP test fixture.
-The [live example](examples/live/main.go) sends a sample stock question,
-tool schema and lookup result to a hosted model. It can incur charges.
-
-To run it, set `AGENT_BASE_URL` to a trusted HTTPS base URL including
-`/v1` and `AGENT_MODEL` to the served model name. Supply `AGENT_API_KEY`
-through your secret manager. From the repository root, choose the protocol
-that matches your endpoint.
-
-```sh
-go run ./examples/live -protocol responses -stream
-```
-
-The example reports model requests and confirmed tool calls separately.
-Only a successful return confirms the final answer. Streamed fragments
-are provisional.
-
-## Development
-
-From the repository root, run the draft example and the
-[file tests](approval_test.go). The tests show which operation to
-check before retrying a write when its acknowledgement was lost.
-
-```sh
-go run ./examples/steer
-go test -v -run '^TestApprovedWrite$' .
-```
-
-To test SDK changes in a sibling project, run these commands in that
-project's Go module. The local replacement resolves the placeholder version.
-
-```sh
-go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go
-go get github.com/TokenDanceLab/agent-sdk-go@v0.0.0
-```
-
-Run the following checks from this repository. Go may download dependencies
-on the first run. The tests use fixtures and never contact a model provider.
+Run the following checks from the repository root. The tests use fixtures and do not call model providers.
 
 ```sh
 go test ./...
@@ -188,12 +201,16 @@ go test -race ./...
 go test -run '^$' -bench BenchmarkRun -benchmem .
 ```
 
-The benchmark isolates the loop from network and disk I/O. For behavior
-changes, add a test using the exported interface. Keep credentials, private
-prompts and customer data out of issues, logs and fixtures. Report security
-concerns privately through the [organization's security policy](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md).
+To try a local SDK checkout in a sibling Go module, run these commands in the consuming project.
 
-The interface is experimental and may change before v1.
+```sh
+go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go
+go get github.com/TokenDanceLab/agent-sdk-go@v0.0.0
+```
+
+Test new behavior through the exported API. Use synthetic data in issues and fixtures. Report security concerns privately through the [organization's security policy](https://github.com/TokenDanceLab/.github/blob/main/SECURITY.md).
+
+</details>
 
 ## License
 
