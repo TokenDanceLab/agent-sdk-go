@@ -39,6 +39,7 @@ jobs:
       - run: go run ./examples/lookup
       - run: go run ./examples/steer
       - run: go run ./examples/parallel
+      - run: go run ./examples/code
       - if: matrix.os == 'ubuntu-24.04'
         name: Check formatting, dependencies, concurrency and vulnerabilities
         shell: bash
