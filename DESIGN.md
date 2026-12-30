@@ -1,8 +1,26 @@
 # Running one turn
 
-The application owns credentials, authorization and the final write. The
-SDK answers a narrower question after each decision. Can the next step
-proceed, and what evidence should the caller keep if it cannot?
+An agent pairs a model with tools the application makes available. The SDK
+runs the model, invokes requested functions and returns their results to
+the model until it gets an answer or reaches a limit.
+
+## From Go function to tool
+
+`providers.Func` pairs a handler with an object schema inferred from its
+input struct. The [Pi tool interface](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/agent/src/types.ts#L485-L517)
+keeps the tool definition and executable together. The Go binding infers
+field names from `json` tags and descriptions from `jsonschema` tags.
+Fields with `omitempty` or `omitzero` are optional.
+
+`providers.NewAgent` registers those definitions and builds the dispatcher.
+For a custom model use `providers.Bind` to get the definitions and executor.
+For a custom schema, use `providers.New` with `Config.Tools` and provide
+your own executor.
+
+Each call is checked before its handler runs. Invalid arguments are denied.
+The handler owns permissions and business rules. A string result is passed
+through. Other results are encoded as JSON. A failure to encode the result
+after execution leaves that operation unconfirmed.
 
 ## One execution loop
 
@@ -159,6 +177,21 @@ not selected implicitly. They disable SDK retries and redirects and bound
 each response to 4 MiB. A 90-second HTTP timeout applies per request.
 Use a context deadline for the full run. HTTP errors expose the status
 or a fixed error. Host callbacks are responsible for their own redaction.
+
+## Terminal sessions
+
+The [terminal example](examples/code/) keeps the most recent four completed
+questions and answers in memory, up to 4,096 characters each. It sends
+them as text with the next question. It keeps provider-specific tool
+history inside the current run. Switching models retains that text
+history. Clearing the session drops it and the interrupted question.
+
+The tools read regular Go files up to 32 KiB inside an `os.Root`. They skip
+hidden paths, symlinks, vendor and node_modules directories. Search checks
+at most 256 Go files and returns at most 12 matching lines. The format
+check pipes one file into the Go installation's `gofmt` on standard input.
+The model cannot supply a command line. Only share a project with an
+endpoint you trust.
 
 ## How to verify
 

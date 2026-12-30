@@ -1,31 +1,44 @@
 # TokenDance Agent SDK for Go
 
-[English](README.md) · [Go API 文档](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.1.0) · [示例](examples/) · [设计说明](DESIGN.md) · [路线图](ROADMAP.md)
+[English](README.md) · [Go API 文档](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go@v0.2.0) · [示例](examples/) · [设计说明](DESIGN.md) · [路线图](ROADMAP.md)
 
-用 Go 构建 AI 智能体，让它调用你已有的函数。接入 OpenAI、Anthropic 或自己的模型客户端，调用一次 `Run` 就能完成多轮工具调用。
+用 Go 构建 AI 智能体。把一个 Go 函数注册为工具，SDK 会从参数类型生成工具定义，检查模型传入的参数，并把执行结果交回模型。
 
 ```go
-agent := agents.Agent{Model: model, Execute: lookup}
-result, err := agent.Run(context.Background(), "现在能发出 30 包打印纸吗？")
+checkStock := providers.Func("stock", "查询库存，单位为包。", stock)
+agent, err := providers.NewAgent(cfg, apiKey, checkStock)
+if err != nil {
+    log.Fatal(err)
+}
+
+result, err := agent.Run(ctx, "现在能发出 30 包打印纸吗？")
 if err != nil {
     log.Fatal(err)
 }
 fmt.Println(result.Text)
 ```
 
-模型根据问题选择要查的商品。SDK 调用 `lookup` 查询库存，把数量交给模型来判断能否发货。
-
 > **工具调用** `stock({"item":"paper"})` → `24`
 >
 > **回答示例** 现在能发 24 包，还差 6 包。
 
+## 在终端里读代码
+
+![在终端里找到 canShip，查看 Go 源码并运行 gofmt 检查](examples/code/demo.gif)
+
+使用 Go 1.27.5 或更高版本运行[终端助手](examples/code/)。默认演示会创建临时 Go 文件，按预设步骤搜索、读取源码并运行 `gofmt`。无需模型或密钥。
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.2.0
+```
+
 ## 写一个库存助手
 
-使用 Go 1.27.5 或更高版本。在空目录中创建 Go 模块，安装 [SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.1.0) 和模型适配器。已有项目可以跳过第一行。
+在空目录中创建 Go 模块，安装 [SDK](https://github.com/TokenDanceLab/agent-sdk-go/releases/tag/v0.2.0) 和模型适配器。已有项目可以跳过第一行。
 
 ```sh
 go mod init example.com/stock
-go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.1.0
+go get github.com/TokenDanceLab/agent-sdk-go/providers@v0.2.0
 ```
 
 示例使用 Responses API，可能产生模型调用费用。运行前请设置以下环境变量。
@@ -44,7 +57,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -53,57 +65,49 @@ import (
 	"github.com/TokenDanceLab/agent-sdk-go/providers"
 )
 
+type Product struct {
+	Item string `json:"item" jsonschema:"商品代码，paper 表示打印纸，ink 表示墨水"`
+}
+
+func stock(_ context.Context, p Product) (int, error) {
+	count, ok := map[string]int{"paper": 24, "ink": 6}[p.Item]
+	if !ok {
+		return 0, agents.ErrDenied
+	}
+	return count, nil
+}
+
 func main() {
-	model, err := providers.New(providers.Config{
+	ctx := context.Background()
+	cfg := providers.Config{
 		Protocol:     providers.Responses,
 		BaseURL:      os.Getenv("AGENT_BASE_URL"),
 		Model:        os.Getenv("AGENT_MODEL"),
 		Instructions: "回答前先查询库存。如果库存不足，告诉用户还差多少。",
-		Tools: []providers.Tool{{
-			Name:        "stock",
-			Description: "查询商品的可用库存，单位为包。paper 表示打印纸，ink 表示墨水。",
-			Parameters: json.RawMessage(`{
-				"type": "object",
-				"properties": {"item": {"type": "string", "enum": ["paper", "ink"]}},
-				"required": ["item"],
-				"additionalProperties": false
-			}`),
-		}},
-	}, os.Getenv("AGENT_API_KEY"))
+	}
+	apiKey := os.Getenv("AGENT_API_KEY")
+	checkStock := providers.Func("stock", "查询库存，单位为包。", stock)
+	agent, err := providers.NewAgent(cfg, apiKey, checkStock)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	agent := agents.Agent{Model: model, Execute: lookup}
-	result, err := agent.Run(context.Background(), "现在能发出 30 包打印纸吗？")
+	result, err := agent.Run(ctx, "现在能发出 30 包打印纸吗？")
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println(result.Text)
 }
-
-func lookup(_ context.Context, call agents.Call) (string, error) {
-	var args map[string]string
-	if call.Name != "stock" || json.Unmarshal([]byte(call.Input), &args) != nil || len(args) != 1 {
-		return "", agents.ErrDenied
-	}
-	stock := map[string]string{"paper": "24", "ink": "6"}
-	count, ok := stock[args["item"]]
-	if !ok {
-		return "", agents.ErrDenied
-	}
-	return count, nil
-}
 ```
 
 </details>
 
-把代码保存为 `main.go`，执行 `go run .`。试着把 `lookup` 里的打印纸库存从 24 改成 36，再问一次。接入自己的库存服务时，只需改动 `lookup` 里读取库存的部分。
+把代码保存为 `main.go`，执行 `go run .`。试着把 `stock` 里的打印纸库存从 24 改成 36，再问一次。接入自己的库存服务时，只需改动 `stock` 里读取库存的部分。
 
 **没有密钥也可以试。** [离线查询示例](examples/lookup/main.go)用预设流程模拟模型的选择，运行后会输出 `paper in stock: 24`。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.1.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.2.0
 ```
 
 ## 接入模型
@@ -116,31 +120,43 @@ go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@v0.1.0
 | OpenAI Responses | `providers.Responses` | `responses` | `/v1/responses` |
 | Anthropic Messages | `providers.Messages` | `messages` | `/v1/messages` |
 
-设置 `providers.Config.OnText` 就能逐段显示模型返回的文字。[流式示例](examples/live/main.go)使用上面的环境变量查询打印纸库存。
+设置 `providers.Config.OnText` 就能逐段显示模型返回的文字。[流式示例](examples/live/main.go)使用上面的环境变量检查这笔订单。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.1.0 -protocol responses -stream
+go run github.com/TokenDanceLab/agent-sdk-go/examples/live@v0.2.0 -protocol responses -stream
 ```
 
 如果项目里已经有模型客户端，可以单独安装只依赖 Go 标准库的[核心包](example_test.go)。实现一个 `agents.Model` 函数，让它返回回答或一组工具请求。
 
 ```sh
-go get github.com/TokenDanceLab/agent-sdk-go@v0.1.0
+go get github.com/TokenDanceLab/agent-sdk-go@v0.2.0
 ```
+
+## 在项目中使用终端助手
+
+配置好模型后，在允许分享的 Go 项目中运行以下命令。助手会把问题和查到的源代码发给配置的模型。
+
+```sh
+go run github.com/TokenDanceLab/agent-sdk-go/examples/code@v0.2.0 -dir . -protocol responses
+```
+
+试着问“哪个函数决定能否发货？”，再问“检查这个文件的格式”。助手能搜索、读取 Go 文件和检查格式，不会写入项目。回答过程中直接输入新要求就能调整方向。
+
+会话保留最近四轮问答。用 `/model 名称` 切换同一服务的模型，`/clear` 清空上下文，`/quit` 退出。按 Ctrl+C 停止当前请求，`/resume` 在当前会话里重新运行被打断的问题。
 
 ## 运行中改变计划
 
 用户让助手保存并发布草稿，保存后又说“先别发布”。应用可以通过 `RunWith` 在两次工具调用之间传入新要求。助手会保留草稿，跳过发布。
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.1.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/steer@v0.2.0
 ```
 
 这个[离线示例](examples/steer/main.go)用 `Steer` 修改当前任务，用 `FollowUp` 在回答后追加一条总结请求。应用可以通过 `OnEvent` 显示进度，也可以取消本次运行的上下文来停止任务。
 
 ## 同时查询两项库存
 
-此示例需要包含并发读取功能的源码。已发布的 `v0.1.0` 只支持串行执行。
+在调用 `providers.NewAgent` 前设置 `cfg.AllowMultipleCalls = true`，模型就能一次请求多个工具。
 
 纸张和墨水的库存可以同时查。如果同一批里还有预留库存的操作，就应该按顺序执行。应用可以这样声明哪些查询相互独立。
 
@@ -153,7 +169,7 @@ agent.IsIndependentRead = func(c agents.Call) bool { return c.Name == "stock" }
 
 多项读取同时失败时，成功的回执仍会保留。请检查 `result.Unconfirmed` 和 `result.AdditionalUnconfirmed` 中列出的所有未确认调用。
 
-[HTTP 示例](examples/parallel/main.go)向本机测试服务发起两次请求。基准测试给每次请求额外加了 10 毫秒的模拟延迟。
+在仓库根目录运行 [HTTP 示例](examples/parallel/main.go)，它会向本机测试服务发起两次请求。基准测试给每次请求额外加了 10 毫秒的模拟延迟。
 
 ```sh
 go run ./examples/parallel
