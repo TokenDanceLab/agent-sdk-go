@@ -1,4 +1,4 @@
-// Command live runs the stock example against a Chat Completions endpoint.
+// Command live runs the stock example against a selected model endpoint.
 package main
 
 import (

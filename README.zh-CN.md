@@ -8,7 +8,7 @@
 
 ## 无需模型即可试用
 
-开发工具链为 Go 1.27.5，模块支持 Go 1.26 及以上版本。安装好 Go 后，在仓库根目录运行以下命令。
+使用 Go 1.27.5 或更高版本，在仓库根目录运行以下命令。
 
 ```sh
 go run ./examples/lookup
@@ -16,6 +16,12 @@ go test -v -run '^TestApprovedWrite$' .
 ```
 
 [库存示例](examples/lookup/main.go) 按预设步骤查询库存，输出 `paper in stock: 24`。[写入测试](approval_test.go) 在临时目录中操作真实文件。两条命令都无需加载模型或提供密钥。
+
+想看三种协议如何连续调用两次工具并生成最终答案，可以运行[多轮测试](providers/loop_test.go)。它使用预设的 HTTP 响应，无需 API 密钥。
+
+```sh
+go test -run '^TestTwoToolDecisions$' -v ./providers
+```
 
 ## 嵌入应用
 
@@ -55,7 +61,7 @@ go run ./examples/live -protocol responses -stream
 
 ## 参与开发
 
-正式发布前，可以在调用方的 Go 模块内使用同级目录中的 SDK 副本。
+要试用同级目录中的 SDK 副本，在调用方的 Go 模块里运行以下命令。这里的占位版本由本地路径解析。
 
 ```sh
 go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go

@@ -3,6 +3,23 @@
 These are proposed milestones. Each should be useful to an application
 on its own.
 
+## Make a running turn observable and steerable
+
+Start with a host that needs to distinguish tool progress, a change of
+direction and a new task. Keep queue storage and UI decisions in the host.
+
+- Emit ordered events for model steps, tool requests, receipts and the final
+  outcome. Give a cancelled run one terminal event. Keep provider continuation
+  data out of events.
+- Treat a correction such as “use the other file” as steering. Apply it at
+  the next safe decision point, including when it arrives during context
+  preparation. Never replay an operation to insert a correction retroactively.
+- Treat “summarize the changes afterwards” as a follow-up. Wait for a natural
+  stop and keep the follow-up pending on cancellation or an uncertain write.
+- Test these cases with deterministic decisions and a blocked tool. Verify
+  message order, one receipt per dispatched operation and no extra request
+  when the queue is empty.
+
 ## Support an editor over ACP
 
 Offer `tdagent acp` as an optional command that uses the same turn loop.

@@ -12,8 +12,7 @@ Your application can check the destination before deciding whether to retry.
 
 ## Start without a model
 
-The development toolchain is Go 1.27.5. The module supports Go 1.26 and later.
-Run these commands from a checkout with a Go toolchain installed.
+Use Go 1.27.5 or newer. From the repository root, run these commands.
 
 ```sh
 go run ./examples/lookup
@@ -24,6 +23,14 @@ The [stock example](examples/lookup/main.go) prints `paper in stock: 24`
 using a scripted decision. The [write tests](approval_test.go) use real
 files in temporary directories. Neither command loads a model or needs
 provider credentials.
+
+To see two consecutive tool calls and the final answer across all three
+protocols, run the [loop test](providers/loop_test.go). It uses HTTP
+fixtures and requires no API key.
+
+```sh
+go test -run '^TestTwoToolDecisions$' -v ./providers
+```
 
 ## Embed a turn
 
@@ -78,8 +85,8 @@ are provisional.
 
 ## Development
 
-To use a sibling checkout before publication, run these commands inside
-the consuming Go module.
+To try a sibling checkout, run these commands inside the consuming Go
+module. The local replacement resolves the placeholder version.
 
 ```sh
 go mod edit -replace=github.com/TokenDanceLab/agent-sdk-go=../agent-sdk-go

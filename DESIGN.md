@@ -18,6 +18,12 @@ confirmed receipts. It rejects incomplete decisions, duplicate call IDs,
 and tool calls on the final permitted step. A final-step call would leave
 no opportunity for the model to use its result.
 
+For example, a stock comparison can take three decisions. The first
+requests the paper count. The second sees the paper receipt and requests
+the ink count. The third sees both receipts in order and answers. Any
+text introducing a tool call stays in the assistant history. Only the
+answer ends a successful run.
+
 Each successful tool call yields one receipt. The model may also return
 an opaque `Continuation` for the next decision. The loop forwards that
 state only after a successful call and excludes it from the final result.
@@ -73,6 +79,10 @@ Use a context deadline for the full run. HTTP errors expose the status
 or a fixed error. Host callbacks are responsible for their own redaction.
 
 ## How to verify
+
+The [two-tool example](providers/loop_test.go) exercises three decisions
+over each protocol, with streaming both on and off. It checks that each
+request includes the previous calls and receipts once, in order.
 
 - [Execution loop](agent_test.go) and [file effects](approval_test.go)
 - [Chat Completions](providers/model_test.go) and [native protocol round trips](providers/protocol_test.go)
