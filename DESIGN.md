@@ -173,6 +173,44 @@ enabling a Host on resume returns `ErrModelUnresolved` with an empty
 the original mode or discarding the pending turn. Start the next turn
 with a Host to track each request from dispatch.
 
+## Consult or hand off
+
+A consultation is a tool call. Its result goes back to the calling model.
+Use a [handoff](examples/handoff/main.go) when a different agent should finish
+the run. Set `Host.Handoffs` and give the transfer tool a single reserved name.
+The host and the executor have separate jobs.
+
+1. `Plan` checks the request and selects a stable target and a self-contained
+   prompt. Keep it free of side effects. Returning `ErrPaused` puts the decision
+   on hold. The host can reject an unapproved destination with `ErrDenied`.
+2. The SDK saves the plan with the tool intent. The original `Execute` callback
+   checks current authority and performs the transfer operation. It can use
+   `OperationID` in a session to look up the outcome at the destination.
+3. The receipt, transfer and removal of the remaining calls are saved together
+   before observers see confirmation. If delivery is uncertain, verify the
+   original call and use `Session.Resolve` with its exact receipt, or discard
+   the turn after verifying no effect. Never reissue an uncertain operation.
+4. `Resolve` binds the target's current model, executor and read concurrency.
+   It runs again on resume before any outstanding action. If the target is
+   unavailable, the session stays pending. Reattach the policy and resume
+   when the target is available.
+
+The receiver begins with the approved prompt. The source projection, native
+continuation, prior conversation, earlier corrections and receipts stay out of
+its model requests. Corrections and receipts after the transfer use local
+indices. `Host.Before` sees the current `Action.Target`. The host owns all
+callbacks and must keep private data out of the replacement prompt and model.
+
+The run keeps its original budgets, IDs and full private audit. Even a skipped
+call consumes its ID and budget. `Result.Transfers` records visibility offsets
+and skipped IDs. The selected branch's future context and summaries start at
+the last transfer. Checking out an earlier parent restores that branch's view.
+Choose the agent for each new turn explicitly.
+
+A session using handoffs writes cursor format 3. Older readers reject it.
+Other sessions keep format 2. Back up a journal before enabling handoffs if
+you need to use it with an older binary.
+
 ## Protocol adapters
 
 `providers.New` selects one protocol for the run. The official Go clients
