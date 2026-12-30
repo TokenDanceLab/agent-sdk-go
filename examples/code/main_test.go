@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
+	"github.com/TokenDanceLab/agent-sdk-go/internal/gotools"
 	"github.com/TokenDanceLab/agent-sdk-go/providers"
 )
 
@@ -39,7 +40,7 @@ func TestGoTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	p := project{root}
+	p := gotools.Project{Root: root}
 	src := "package demo\nfunc findMe(){}\n"
 	for _, path := range []string{"sample.go", ".hidden.go", "key.txt"} {
 		if err := root.WriteFile(path, []byte(src), 0600); err != nil {
@@ -50,14 +51,14 @@ func TestGoTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"../sample.go", "/sample.go", ".hidden.go", "key.txt", "large.go", "x\\sample.go"} {
-		if _, err := p.read(t.Context(), fileArg{path}); !errors.Is(err, agents.ErrDenied) {
+		if _, err := p.Read(t.Context(), gotools.FileArg{Path: path}); !errors.Is(err, agents.ErrDenied) {
 			t.Errorf("read %s: %v", path, err)
 		}
 	}
-	if got, err := p.search(t.Context(), searchArg{"findMe"}); err != nil || got != "sample.go:2: func findMe(){}" {
+	if got, err := p.Search(t.Context(), gotools.SearchArg{Text: "findMe"}); err != nil || got != "sample.go:2: func findMe(){}" {
 		t.Fatal(got, err)
 	}
-	got, err := p.format(t.Context(), fileArg{"sample.go"})
+	got, err := project{root}.format(t.Context(), gotools.FileArg{Path: "sample.go"})
 	if err != nil || got != "Formatting changes needed." {
 		t.Fatal(got, err)
 	}
@@ -66,7 +67,7 @@ func TestGoTools(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := p.search(ctx, searchArg{"sample"}); !errors.Is(err, context.Canceled) {
+	if _, err := p.Search(ctx, gotools.SearchArg{Text: "sample"}); !errors.Is(err, context.Canceled) {
 		t.Error(err)
 	}
 	outside := filepath.Join(t.TempDir(), "other.go")
@@ -74,7 +75,7 @@ func TestGoTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(dir, "link.go")); err == nil {
-		if _, err := p.read(t.Context(), fileArg{"link.go"}); !errors.Is(err, agents.ErrDenied) {
+		if _, err := p.Read(t.Context(), gotools.FileArg{Path: "link.go"}); !errors.Is(err, agents.ErrDenied) {
 			t.Fatal("read symlink")
 		}
 	} else {
