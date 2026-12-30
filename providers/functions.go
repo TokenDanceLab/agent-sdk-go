@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
+
 	"reflect"
+	"slices"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -70,25 +72,18 @@ func Func[In, Out any](name, description string, handler func(context.Context, I
 // Bind returns matching tool definitions and an executor for a custom model.
 // Use NewAgent to connect them to a supported protocol in one step.
 func Bind(functions ...Function) ([]Tool, func(context.Context, agents.Call) (string, error), error) {
+	catalog, err := (Catalog{}).With(functions)
+	if err != nil {
+		return nil, nil, err
+	}
 	tools := make([]Tool, 0, len(functions))
-	index := make(map[string]Function, len(functions))
 	for _, f := range functions {
-		if f.err != nil {
-			return nil, nil, f.err
-		}
-		if f.invoke == nil {
-			return nil, nil, ErrConfig
-		}
-		if _, ok := index[f.spec.Name]; ok {
-			return nil, nil, fmt.Errorf("%w: duplicate tool %s", ErrConfig, f.spec.Name)
-		}
-		index[f.spec.Name] = f
 		spec := f.spec
-		spec.Parameters = append(json.RawMessage(nil), spec.Parameters...)
+		spec.Parameters = slices.Clone(spec.Parameters)
 		tools = append(tools, spec)
 	}
 	return tools, func(ctx context.Context, c agents.Call) (string, error) {
-		f, ok := index[c.Name]
+		f, ok := catalog.tools[c.Name]
 		if !ok {
 			return "", agents.ErrDenied
 		}
