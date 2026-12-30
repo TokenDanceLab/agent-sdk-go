@@ -3,13 +3,6 @@
 These are proposed milestones. Each should be useful to an application
 on its own.
 
-## Connect a model
-
-Run the same stock lookup with a real model adapter and the offline example.
-Keep provider configuration in the adapter. Exercise a text-only answer,
-a tool call, malformed output and a cancelled stream. Report any model
-requests and tool effects separately.
-
 ## Support an editor over ACP
 
 Offer `tdagent acp` as an optional command that uses the same turn loop.
