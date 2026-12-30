@@ -6,7 +6,7 @@ import (
 	"syscall"
 )
 
-func directoryID(f *os.File) (string, error) {
+func fileIdentity(f *os.File) (string, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return "", err

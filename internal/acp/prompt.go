@@ -17,15 +17,20 @@ import (
 func (s *server) prompt(ctx context.Context, sess *session, id jsontext.Value, sessionID, prompt string) {
 	var turn transcriptTurn
 	turn.Question = prompt
-	err := s.cfg.run(ctx, sess, &turn, func(event object) error { return s.update(ctx, sessionID, event) })
+	err := s.run(ctx, sess, sessionID, &turn, func(event object) error { return s.update(ctx, sessionID, event) })
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess.running = false
 	reason := "end_turn"
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || errors.Is(err, errCanceled):
 		reason = "cancelled"
+	case errors.Is(err, errRefused):
+		reason = "refusal"
+	case errors.Is(err, errUnknownCreate):
+		s.fail(id, -32603, "File creation unconfirmed. Inspect the project before continuing.")
+		return
 	case errors.Is(err, agents.ErrStepLimit), errors.Is(err, agents.ErrCallLimit):
 		reason = "max_turn_requests"
 	case errors.Is(err, providers.ErrConfig):
@@ -47,7 +52,9 @@ func (s *server) prompt(ctx context.Context, sess *session, id jsontext.Value, s
 	s.send(object{"id": id, "result": object{"stopReason": reason}})
 }
 
-func (c Config) run(ctx context.Context, sess *session, turn *transcriptTurn, update func(object) error) error {
+func (s *server) run(ctx context.Context, sess *session, sessionID string, turn *transcriptTurn, update func(object) error) error {
+	c := s.cfg
+	var tool toolNotice
 	var streamed strings.Builder
 	emit := func(text string) error {
 		streamed.WriteString(text)
@@ -64,7 +71,13 @@ func (c Config) run(ctx context.Context, sess *session, turn *transcriptTurn, up
 		}
 		project := gotools.Project{Root: sess.root}
 		var err error
-		agent, err = providers.NewAgent(cfg, os.Getenv("AGENT_API_KEY"), project.Tools()...)
+		tools := project.Tools()
+		if c.AllowCreate && (sess.lastCreate == nil || sess.lastCreate.Confirmed) {
+			tools = append(tools, providers.Func(createTool, "Propose a new small Go file in the project root for client approval. Cannot overwrite.", func(ctx context.Context, file newFile) (string, error) {
+				return s.create(ctx, sess, sessionID, tool, file)
+			}))
+		}
+		agent, err = providers.NewAgent(cfg, os.Getenv("AGENT_API_KEY"), tools...)
 		if err != nil {
 			return err
 		}
@@ -76,7 +89,6 @@ func (c Config) run(ctx context.Context, sess *session, turn *transcriptTurn, up
 	}
 
 	// The executor is serial. Keep provider identifiers private to this run.
-	var tool toolNotice
 	controls := agents.Controls{OnEvent: func(e agents.Event) {
 		switch e.Kind {
 		case agents.ModelStarted:
@@ -91,7 +103,11 @@ func (c Config) run(ctx context.Context, sess *session, turn *transcriptTurn, up
 			}
 			update(tool.finish("completed"))
 		case agents.ToolDenied, agents.ToolUnconfirmed:
-			update(tool.finish("failed"))
+			if tool.Name == createTool {
+				s.update(s.ctx, sessionID, tool.finish("failed"))
+			} else {
+				update(tool.finish("failed"))
+			}
 		}
 	}}
 	result, err := agent.RunWith(ctx, turn.Question, controls)

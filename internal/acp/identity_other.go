@@ -4,5 +4,5 @@ package acp
 
 import "os"
 
-func privateDirectory(os.FileInfo) bool    { return false }
-func directoryID(*os.File) (string, error) { return "", errWorkspace }
+func privateDirectory(os.FileInfo) bool     { return false }
+func fileIdentity(*os.File) (string, error) { return "", errWorkspace }

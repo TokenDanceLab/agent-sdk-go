@@ -13,11 +13,12 @@ import (
 )
 
 type session struct {
-	root    *os.Root
-	db      *bolt.DB
-	history agents.Conversation
-	cancel  context.CancelFunc // owned by the input loop
-	running bool
+	root       *os.Root
+	lastCreate *creation
+	db         *bolt.DB
+	history    agents.Conversation
+	cancel     context.CancelFunc // owned by the input loop
+	running    bool
 }
 
 func (s *server) open(r request) {
@@ -82,10 +83,10 @@ func (s *server) open(r request) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			sess.running = false
-			s.send(object{"id": r.ID, "result": object{}})
+			s.send(object{"id": r.ID, "result": sess.restored()})
 		})
 	default:
-		s.send(object{"id": r.ID, "result": object{}})
+		s.send(object{"id": r.ID, "result": sess.restored()})
 	}
 }
 
@@ -104,6 +105,9 @@ func chunk(kind, text string) object {
 }
 
 func (n toolNotice) start() object {
+	if n.Name == createTool {
+		return object{"sessionUpdate": "tool_call", "toolCallId": n.ID, "title": "Create Go file", "kind": "edit", "status": "pending"}
+	}
 	return object{"sessionUpdate": "tool_call", "toolCallId": n.ID, "title": n.Name, "kind": n.Name, "status": "in_progress"}
 }
 

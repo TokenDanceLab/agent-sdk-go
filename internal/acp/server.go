@@ -16,9 +16,10 @@ import (
 )
 
 type Config struct {
-	SessionDir string
-	Offline    bool
-	Protocol   providers.Protocol
+	SessionDir  string
+	AllowCreate bool
+	Offline     bool
+	Protocol    providers.Protocol
 }
 
 type object map[string]any
@@ -28,14 +29,17 @@ type request struct {
 	ID      jsontext.Value `json:"id"`
 	Method  string         `json:"method"`
 	Params  jsontext.Value `json:"params"`
+	Result  jsontext.Value `json:"result"`
+	Error   jsontext.Value `json:"error"`
 }
 
 type server struct {
-	cfg      Config
-	ctx      context.Context
-	stop     context.CancelFunc
-	sessions map[string]*session
-	workers  sync.WaitGroup
+	cfg       Config
+	ctx       context.Context
+	stop      context.CancelFunc
+	sessions  map[string]*session
+	approvals map[string]chan permission
+	workers   sync.WaitGroup
 
 	// Serialize requests and output. Cancellation must not wait for stdout.
 	mu      sync.Mutex
@@ -45,6 +49,9 @@ type server struct {
 }
 
 func (c Config) Serve(in io.Reader, out io.Writer) error {
+	if c.AllowCreate && (c.Offline || c.SessionDir == "") {
+		return errors.New("--allow-create requires --session-dir and a configured provider")
+	}
 	if c.SessionDir != "" {
 		dir, err := storagePath(c.SessionDir)
 		if err != nil {
@@ -101,6 +108,10 @@ func (s *server) fail(id any, code int, message string) {
 func (s *server) handle(line []byte) {
 	var r request
 	err := json.Unmarshal(line, &r)
+	if err == nil && r.Version == "2.0" && r.Method == "" && r.ID != nil && (r.Result != nil || r.Error != nil) {
+		s.answerPermission(r)
+		return
+	}
 	if err == nil && r.ID == nil && r.Version == "2.0" && r.Method != "" {
 		// Notifications never receive a response, including unknown ones.
 		var p struct {

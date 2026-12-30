@@ -14,7 +14,7 @@ func privateDirectory(info os.FileInfo) bool {
 	return ok && data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
-func directoryID(f *os.File) (string, error) {
+func fileIdentity(f *os.File) (string, error) {
 	var info syscall.ByHandleFileInformation
 	err := syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &info)
 	runtime.KeepAlive(f)

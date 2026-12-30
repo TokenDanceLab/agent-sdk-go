@@ -10,7 +10,7 @@ import (
 
 // An inode can be reused immediately after deletion. Its birth time stays
 // stable when ordinary files in a project change.
-func directoryID(f *os.File) (string, error) {
+func fileIdentity(f *os.File) (string, error) {
 	var st unix.Statx_t
 	err := unix.Statx(int(f.Fd()), "", unix.AT_EMPTY_PATH, unix.STATX_INO|unix.STATX_BTIME, &st)
 	runtime.KeepAlive(f)

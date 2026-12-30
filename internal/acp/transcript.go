@@ -81,7 +81,7 @@ func (c Config) scope(s *session, id string) ([32]byte, error) {
 		return zero, err
 	}
 	defer f.Close()
-	identity, err := directoryID(f)
+	identity, err := fileIdentity(f)
 	if err != nil {
 		return zero, err
 	}
@@ -135,6 +135,13 @@ func (c Config) attach(s *session, id string, create bool) ([]transcriptTurn, er
 		if b == nil || !bytes.Equal(b.Get(binding), digest[:]) {
 			return errWorkspace
 		}
+		if data := b.Get(creationKey); data != nil {
+			var op creation
+			if json.Unmarshal(data, &op) != nil || !fileName.MatchString(op.Path) || op.ID == "" || op.Identity == "" {
+				return errWorkspace
+			}
+			s.lastCreate = &op
+		}
 		for i := range b.Sequence() {
 			var t transcriptTurn
 			data := b.Get(binary.BigEndian.AppendUint64(nil, i+1))
@@ -146,6 +153,9 @@ func (c Config) attach(s *session, id string, create bool) ([]transcriptTurn, er
 		}
 		return nil
 	})
+	if err == nil {
+		err = s.reconcileCreate()
+	}
 	return history, err
 }
 
