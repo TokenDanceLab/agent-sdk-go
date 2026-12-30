@@ -29,7 +29,7 @@ func (e endpoint) chat(key string) agents.Model {
 			if e.Instructions != "" {
 				initial = append(initial, oa.SystemMessage(e.Instructions))
 			}
-			initial = append(initial, oa.UserMessage(t.Prompt))
+			initialMessages(t, func(text string) { initial = append(initial, oa.UserMessage(text)) }, func(text string) { initial = append(initial, oa.AssistantMessage(text)) })
 		}
 		messages, replies, inputs, err := begin(t, initial)
 		if err != nil {

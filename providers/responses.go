@@ -30,7 +30,7 @@ func (e endpoint) responses(key string) agents.Model {
 		req := base
 		var initial []r.ResponseInputItemUnionParam
 		if t.Continuation == nil {
-			initial = append(initial, r.ResponseInputItemParamOfMessage(t.Prompt, "user"))
+			initialMessages(t, func(text string) { initial = append(initial, r.ResponseInputItemParamOfMessage(text, "user")) }, func(text string) { initial = append(initial, r.ResponseInputItemParamOfMessage(text, "assistant")) })
 		}
 		input, replies, inputs, err := begin(t, initial)
 		if err != nil {

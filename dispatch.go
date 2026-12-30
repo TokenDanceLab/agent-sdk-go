@@ -3,48 +3,57 @@ package agents
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"sync"
 )
 
-// Validate the entire decision before classifying or executing any call.
-func (a Agent) dispatch(ctx context.Context, control Controls, r *Result, seen map[string]bool, proposed []Call) error {
-	calls := slices.Clone(proposed)
-	for _, call := range calls {
-		if strings.TrimSpace(call.ID) == "" || strings.TrimSpace(call.Name) == "" {
-			return ErrInvalidStep
-		}
-		if seen[call.ID] {
-			return ErrDuplicateCall
-		}
-		seen[call.ID] = true
-	}
+type operationKey struct{}
 
-	width := a.groupSize(calls)
-	for len(calls) > 0 {
-		if ctx.Err() != nil || control.take(ctx, r, r.Steps, "") {
-			control.skip(r.Steps, calls)
-			return ctx.Err()
+// OperationID identifies the session run and exact call during Execute.
+// It is empty outside a session. Use it as a destination idempotency key.
+func OperationID(ctx context.Context) string {
+	id, _ := ctx.Value(operationKey{}).(string)
+	return id
+}
+
+func (a Agent) dispatch(ctx context.Context, x *execution) error {
+	width := a.groupSize(x.Waiting)
+	step := x.Result.Steps
+	for len(x.Waiting) > 0 {
+		if err := ctx.Err(); err != nil {
+			x.control.skip(step, x.Waiting)
+			return err
+		}
+		if took, err := x.take(ctx, step, ""); err != nil || took {
+			return err
 		}
 		if a.Execute == nil {
-			control.emit(ToolDenied, r.Steps, calls[0])
-			control.skip(r.Steps, calls[1:])
+			denied := x.Waiting
+			x.Waiting = nil
+			if err := x.save(); err != nil {
+				return err
+			}
+			x.control.emit(ToolDenied, step, denied[0])
+			x.control.skip(step, denied[1:])
 			return ErrDenied
 		}
-
-		// A correction during preparation can still stop the whole group.
-		group := calls[:min(width, len(calls))]
-		for _, call := range group {
-			control.emit(ToolRequested, r.Steps, call)
-			if ctx.Err() != nil || control.take(ctx, r, r.Steps, "") {
-				control.skip(r.Steps, calls)
-				return ctx.Err()
+		group := x.Waiting[:min(width, len(x.Waiting))]
+		for _, c := range group {
+			x.control.emit(ToolRequested, step, c)
+			if err := ctx.Err(); err != nil {
+				x.control.skip(step, x.Waiting)
+				return err
+			}
+			if took, err := x.take(ctx, step, ""); err != nil || took {
+				return err
 			}
 		}
-		calls = calls[len(group):]
-		if err := a.executeGroup(ctx, control, r, group); err != nil {
-			control.skip(r.Steps, calls)
+		// Publish intent before the first possible effect, never after it.
+		x.InFlight = len(group)
+		if err := x.save(); err != nil {
+			return err
+		}
+		if err := a.executeGroup(ctx, x, group); err != nil {
+			x.control.skip(step, x.Waiting)
 			return err
 		}
 	}
@@ -63,56 +72,89 @@ func (a Agent) groupSize(calls []Call) int {
 	return a.MaxParallelReads
 }
 
-// Only Execute runs on workers. Join before updating history, emitting events
-// or taking another correction so the model always sees a confirmed prefix.
-func (a Agent) executeGroup(ctx context.Context, control Controls, r *Result, calls []Call) error {
-	if len(calls) == 1 {
-		output, err := a.Execute(ctx, calls[0])
-		r.record(control, calls[0], output, err)
-		return err
-	}
+type outcome struct {
+	output     string
+	err        error
+	panicValue any
+}
 
-	results := make([]struct {
-		output     string
-		err        error
-		panicValue any
-	}, len(calls))
+func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) error {
+	if len(calls) == 1 {
+		out, err := a.execute(ctx, x.RunID, calls[0])
+		return x.record(calls, []outcome{{output: out, err: err}})
+	}
+	results := make([]outcome, len(calls))
 	var wg sync.WaitGroup
 	for i, c := range calls {
 		wg.Go(func() {
-			// Keep a host's recovery boundary on the Run goroutine.
 			defer func() { results[i].panicValue = recover() }()
-			results[i].output, results[i].err = a.Execute(ctx, c)
+			results[i].output, results[i].err = a.execute(ctx, x.RunID, c)
 		})
 	}
 	wg.Wait()
-
-	var failures []error
-	for i, x := range results {
-		if x.panicValue != nil {
-			panic(x.panicValue)
-		}
-		r.record(control, calls[i], x.output, x.err)
-		if x.err != nil {
-			failures = append(failures, x.err)
+	for _, row := range results {
+		if row.panicValue != nil {
+			panic(row.panicValue)
 		}
 	}
-	return errors.Join(failures...)
+	return x.record(calls, results)
 }
 
-func (r *Result) record(control Controls, call Call, output string, err error) {
-	switch {
-	case err == nil:
-		r.Receipts = append(r.Receipts, Receipt{Call: call, Output: output})
-		control.emit(ToolConfirmed, r.Steps, call)
-	case errors.Is(err, ErrDenied):
-		control.emit(ToolDenied, r.Steps, call)
-	default:
-		if r.Unconfirmed == nil {
-			r.Unconfirmed = &call
-		} else {
-			r.AdditionalUnconfirmed = append(r.AdditionalUnconfirmed, call)
+func (a Agent) execute(ctx context.Context, runID string, c Call) (string, error) {
+	if runID != "" {
+		if err := ctx.Err(); err != nil {
+			return "", errors.Join(ErrDenied, err)
 		}
-		control.emit(ToolUnconfirmed, r.Steps, call)
+		ctx = context.WithValue(ctx, operationKey{}, runID+"/"+c.ID)
 	}
+	return a.Execute(ctx, c)
+}
+
+func (r *Result) uncertain(c Call) {
+	if r.Unconfirmed == nil {
+		r.Unconfirmed = &c
+	} else {
+		r.AdditionalUnconfirmed = append(r.AdditionalUnconfirmed, c)
+	}
+}
+
+func (x *execution) record(calls []Call, results []outcome) error {
+	var failure error
+	for i, item := range results {
+		if item.err == nil {
+			x.Result.Receipts = append(x.Result.Receipts, Receipt{Call: calls[i], Output: item.output})
+			continue
+		}
+		if !errors.Is(item.err, ErrDenied) {
+			x.Result.uncertain(calls[i])
+		}
+		if failure == nil {
+			failure = item.err
+		} else {
+			failure = errors.Join(failure, item.err)
+		}
+	}
+	x.InFlight = 0
+	x.Waiting = x.Waiting[len(calls):]
+	remaining := x.Waiting
+	if failure != nil {
+		x.Waiting = nil
+	}
+	// Observers may terminate the process. First persist all sibling outcomes.
+	if err := x.save(); err != nil {
+		return errors.Join(err, failure)
+	}
+	for i, item := range results {
+		kind := ToolConfirmed
+		if errors.Is(item.err, ErrDenied) {
+			kind = ToolDenied
+		} else if item.err != nil {
+			kind = ToolUnconfirmed
+		}
+		x.control.emit(kind, x.Result.Steps, calls[i])
+	}
+	if failure != nil {
+		x.control.skip(x.Result.Steps, remaining)
+	}
+	return failure
 }

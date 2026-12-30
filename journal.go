@@ -1,0 +1,214 @@
+package agents
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// SessionStore owns one exclusive journal. Load returns the cursor and
+// entries in insertion order. Commit atomically replaces the cursor and
+// appends one entry when entry is non-nil. Values are opaque to the store.
+type SessionStore interface {
+	Load() (cursor []byte, entries [][]byte, err error)
+	Commit(cursor, entry []byte) error
+	Close() error
+}
+
+type cursor struct {
+	Version int
+	Head    uint64
+	Run     *checkpoint
+}
+
+type checkpoint struct {
+	Answer string
+	Pending
+	MaxSteps, MaxCalls int
+	Seen               []string
+	Waiting            []Call
+	InFlight           int
+}
+
+func cloneResult(r Result) Result {
+	r.Inputs = slices.Clone(r.Inputs)
+	r.Receipts = slices.Clone(r.Receipts)
+	r.AdditionalUnconfirmed = slices.Clone(r.AdditionalUnconfirmed)
+	if r.Unconfirmed != nil {
+		c := *r.Unconfirmed
+		r.Unconfirmed = &c
+	}
+	return r
+}
+
+// A process may stop at any point after saving an intent.
+func (r *checkpoint) interrupt() {
+	if r.InFlight == 0 {
+		return
+	}
+	for _, c := range r.Waiting[:r.InFlight] {
+		r.Result.uncertain(c)
+	}
+	r.Waiting = r.Waiting[r.InFlight:]
+	r.InFlight = 0
+}
+
+func (r *checkpoint) clone() *checkpoint {
+	if r == nil {
+		return nil
+	}
+	x := *r
+	x.Result = cloneResult(r.Result)
+	x.Seen = slices.Clone(r.Seen)
+	x.Waiting = slices.Clone(r.Waiting)
+	return &x
+}
+
+// OpenSession restores a journal and takes ownership of its store, even on
+// error. Use sessionfile.Open for a file, or new(agents.Session) in memory.
+func OpenSession(store SessionStore) (*Session, error) {
+	if store == nil {
+		return nil, ErrConfig
+	}
+	s := &Session{store: store}
+	if err := s.load(); err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
+	return s, nil
+}
+
+func (s *Session) load() error {
+	head, rows, err := s.store.Load()
+	if err != nil {
+		return err
+	}
+	if head == nil && len(rows) == 0 {
+		return nil
+	}
+	if json.Unmarshal(head, &s.cursor) != nil || s.cursor.Version != 1 || s.cursor.Head > uint64(len(rows)) {
+		return ErrSessionData
+	}
+	for i, b := range rows {
+		var e Entry
+		if json.Unmarshal(b, &e) != nil || e.ID != uint64(i+1) || e.Parent >= e.ID {
+			return ErrSessionData
+		}
+		if e.Through != 0 {
+			if e.Summary == "" || e.Through > e.Parent || !s.ancestor(e.Parent, e.Through) {
+				return ErrSessionData
+			}
+		} else if e.RunID == "" || e.Result.Text == "" {
+			return ErrSessionData
+		}
+		s.entries = append(s.entries, e)
+	}
+	if r := s.cursor.Run; r != nil {
+		if !r.valid() {
+			return ErrSessionData
+		}
+		r.interrupt()
+	}
+	return nil
+}
+
+func (s *Session) ancestor(at, want uint64) bool {
+	for at > want {
+		at = s.entries[at-1].Parent
+	}
+	return at == want
+}
+
+// Mutations hold writer. Readers see only committed snapshots.
+func (s *Session) commit(head uint64, run *checkpoint, entry *Entry) error {
+	c := cursor{Version: 1, Head: head, Run: run.clone()}
+	if entry != nil {
+		entry.ID = uint64(len(s.entries)) + 1
+		entry.Parent = head
+		c.Head = entry.ID
+	}
+	if s.store != nil {
+		raw, err := json.Marshal(c)
+		if err != nil {
+			return fmt.Errorf("encode cursor: %w", err)
+		}
+		var data []byte
+		if entry != nil {
+			data, err = json.Marshal(entry)
+			if err != nil {
+				return err
+			}
+		}
+		if err = s.store.Commit(raw, data); err != nil {
+			s.broken = true
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cursor = c
+	if entry != nil {
+		s.entries = append(s.entries, *entry)
+	}
+	return nil
+}
+
+func (s *Session) lock() error {
+	if !s.writer.TryLock() {
+		return ErrBusy
+	}
+	if s.closed || s.broken {
+		s.writer.Unlock()
+		return ErrClosed
+	}
+	return nil
+}
+
+// Admission consumes IDs even when a correction skips an operation. Every
+// stored live call must belong to that set in exactly one state.
+func (r *checkpoint) valid() bool {
+	if r.RunID == "" || r.MaxSteps < 1 || r.MaxCalls < 1 || r.Result.Steps < 0 || r.Result.Steps > r.MaxSteps || len(r.Seen) > r.MaxCalls || r.InFlight < 0 || r.InFlight > len(r.Waiting) {
+		return false
+	}
+	if (r.Result.Unconfirmed == nil && len(r.Result.AdditionalUnconfirmed) > 0) || (r.Answer != "" && (len(r.Waiting) > 0 || r.Result.Unconfirmed != nil)) {
+		return false
+	}
+	ids := make(map[string]bool, len(r.Seen))
+	for _, id := range r.Seen {
+		if strings.TrimSpace(id) == "" || ids[id] {
+			return false
+		}
+		ids[id] = true
+	}
+	take := func(c Call) bool {
+		if !ids[c.ID] || strings.TrimSpace(c.Name) == "" {
+			return false
+		}
+		delete(ids, c.ID)
+		return true
+	}
+	for _, item := range r.Result.Receipts {
+		if !take(item.Call) {
+			return false
+		}
+	}
+	for _, c := range r.Unresolved() {
+		if !take(c) {
+			return false
+		}
+	}
+	for _, c := range r.Waiting {
+		if !take(c) {
+			return false
+		}
+	}
+	at := 0
+	for _, in := range r.Result.Inputs {
+		if in.AfterReceipts < at || in.AfterReceipts > len(r.Result.Receipts) {
+			return false
+		}
+		at = in.AfterReceipts
+	}
+	return true
+}

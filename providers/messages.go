@@ -39,7 +39,7 @@ func (e endpoint) messages(key string) agents.Model {
 		req := base
 		var initial []a.MessageParam
 		if t.Continuation == nil {
-			initial = []a.MessageParam{a.NewUserMessage(a.NewTextBlock(t.Prompt))}
+			initialMessages(t, func(text string) { initial = append(initial, a.NewUserMessage(a.NewTextBlock(text))) }, func(text string) { initial = append(initial, a.NewAssistantMessage(a.NewTextBlock(text))) })
 		}
 		messages, replies, inputs, err := begin(t, initial)
 		if err != nil {

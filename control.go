@@ -97,10 +97,10 @@ func (c Controls) finish(r Result, err error) {
 
 // take consumes at most one nonblank message. A closed channel behaves
 // like an empty one once its buffered values are exhausted.
-func (c Controls) take(ctx context.Context, r *Result, step int, answer string) bool {
-	ch, kind := c.Steer, Steered
+func (c Controls) take(ctx context.Context, r *Result, answer string) bool {
+	ch := c.Steer
 	if answer != "" {
-		ch, kind = c.FollowUp, FollowedUp
+		ch = c.FollowUp
 	}
 	if ch == nil {
 		return false
@@ -120,7 +120,7 @@ func (c Controls) take(ctx context.Context, r *Result, step int, answer string) 
 				continue
 			}
 			r.Inputs = append(r.Inputs, Input{Text: text, AfterAnswer: answer, AfterReceipts: len(r.Receipts)})
-			c.emit(kind, step, Call{})
+
 			return true
 		default:
 			return false
