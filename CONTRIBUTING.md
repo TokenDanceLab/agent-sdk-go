@@ -1,5 +1,6 @@
 # Contributing to TokenDance Agent SDK
 
+Use this guide to scope a change, run local checks and submit a pull request to `agent-sdk-go`.
 Start with a concrete task or failure. Check [open issues](https://github.com/TokenDanceLab/agent-sdk-go/issues)
 and [design proposals](docs/rfcs/README.md) for related work. Follow the
 [community guidelines](https://github.com/TokenDanceLab/.github/blob/main/CONTRIBUTING.md).
@@ -22,8 +23,11 @@ Report vulnerabilities [privately](https://github.com/TokenDanceLab/.github/blob
 ## Make a change
 
 Keep one problem per PR. Describe the inputs, expected outcome and failure
-path before changing control flow. Reproduce bugs with a failing example or
-test. Remove obsolete branches and documentation in the affected path.
+path before changing control flow. Prefer minimal data shapes and explicit
+state enums over scattered boolean flags. For bug fixes, add a regression test
+that fails without the fix and passes with it. Remove dead code, internal
+compatibility shims and obsolete docs in the affected path, while preserving
+exported Go API compatibility and older journal cursors in [testdata](testdata/).
 Keep the root package usable with the Go standard library alone.
 
 Update exported Go comments, examples and the relevant design section in the
@@ -55,7 +59,8 @@ python3 scripts/check_public_hygiene.py
 The empty module cache isolates the core test. Use a POSIX shell for that
 command. The example check runs the two quickstart programs
 in separate Go modules against a loopback Responses endpoint. The hygiene
-check covers relative links, guide version pins and common local paths.
+check covers relative links, guide version pins, RFC header and index status
+alignment, duplicate agent instruction files and common local paths.
 Review the full diff for private data before publishing. See the
 [Go workflow](.github/workflows/go.yml) for platform and dependency checks.
 

@@ -2,7 +2,7 @@
 
 [English](quickstart.md) · [项目总览](../README.zh-CN.md) · [Go API 参考](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) · [示例代码](../examples/)
 
-请使用 [go.mod](../go.mod) 声明的 Go 版本或更高版本。首次运行会下载模块。[库存查询示例](../examples/lookup/main.go)用预设的模型决策调用真实的 Go 函数，输出 `paper in stock: 24`，无需 API 密钥。
+本指南用于在本地跑通第一个 Go 工具智能体、体验多轮会话与终端演示。请使用 [go.mod](../go.mod) 声明的 Go 版本或更高版本。首次运行会下载模块。[库存查询示例](../examples/lookup/main.go)用预设的模型决策调用真实的 Go 函数，输出 `paper in stock: 24`，无需 API 密钥。
 
 ```sh
 go run github.com/TokenDanceLab/agent-sdk-go/examples/lookup@latest

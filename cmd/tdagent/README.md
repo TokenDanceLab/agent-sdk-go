@@ -1,5 +1,8 @@
 # tdagent
 
+Use this guide to run `tdagent` as an ACP stdio server from an editor, persist
+conversation transcripts or enable reviewed Go file creation.
+
 Install with the Go version in [go.mod](../../go.mod) or newer.
 
 ```sh

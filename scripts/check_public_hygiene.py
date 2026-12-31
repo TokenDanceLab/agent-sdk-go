@@ -1,4 +1,4 @@
-"""Check public guide pins, common local paths and repository Markdown links."""
+"""Check public guide pins, RFC index alignment, agent guides, local paths and links."""
 
 from pathlib import Path
 import posixpath
@@ -21,6 +21,13 @@ LOCAL_PATH = re.compile(
     re.IGNORECASE,
 )
 SCRATCH = re.compile(r"\.(?:local|worktrees)[\\/]")
+DUPLICATE_AGENT_GUIDES = {"CLAUDE.md", "GEMINI.md"}
+RFC_INDEX = "docs/rfcs/README.md"
+RFC_TEMPLATE = "docs/rfcs/0000-template.md"
+RFC_FILE = re.compile(r"^docs/rfcs/\d{4}-.+\.md$")
+RFC_STATUS = re.compile(r"^- Status — (\S+)\s*$", re.M)
+RFC_ROW = re.compile(r"^\|\s*\[[^\]\n]+\]\(([^)\n]+)\)\s*\|\s*([^|\n]+?)\s*\|", re.M)
+RFC_STATUSES = {"Draft", "Accepted", "Rejected", "Implemented", "Superseded"}
 LINK = re.compile(r"\[[^\]\n]*\]\(([^)\n]+)\)")
 FENCE = re.compile(r"^ *```[^\n]*\n.*?^ *``` *$", re.M | re.S)
 
@@ -51,6 +58,8 @@ def main():
         targets.update(parent.as_posix() for parent in Path(name).parents)
         if SCRATCH.search(name) or path.name == ".env" or path.name.startswith(".env."):
             errors.append(f"{name}: private file in public tree")
+        if path.name in DUPLICATE_AGENT_GUIDES:
+            errors.append(f"{name}: duplicate agent instruction file (use AGENTS.md)")
         if path.is_symlink():
             continue
         try:
@@ -77,10 +86,47 @@ def main():
             elif fragment and target in anchors and fragment not in anchors[target]:
                 errors.append(f"{name}: missing heading -> {href}")
 
+    rfc_count = check_rfcs(docs, errors)
+
     if errors:
         print(*errors, sep="\n", file=sys.stderr)
         raise SystemExit(1)
-    print(f"Public hygiene passed ({len(files)} paths, {len(docs)} documents).")
+    print(f"Public hygiene passed ({len(files)} paths, {len(docs)} documents, {rfc_count} RFCs).")
+
+
+def check_rfcs(docs, errors):
+    rfcs = sorted(name for name in docs if RFC_FILE.match(name) and name != RFC_TEMPLATE)
+    header_status = {}
+    for name in rfcs:
+        match = RFC_STATUS.search(docs[name])
+        if not match or match.group(1) not in RFC_STATUSES:
+            errors.append(f"{name}: missing or invalid RFC header status")
+        else:
+            header_status[name] = match.group(1)
+
+    if RFC_INDEX not in docs:
+        errors.append(f"Missing RFC index: {RFC_INDEX}")
+        return len(rfcs)
+
+    indexed = {}
+    for href, status in RFC_ROW.findall(docs[RFC_INDEX]):
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(RFC_INDEX), href))
+        if target in indexed:
+            errors.append(f"{RFC_INDEX}: duplicate RFC entry -> {href}")
+        indexed[target] = status
+        if status not in RFC_STATUSES:
+            errors.append(f"{RFC_INDEX}: invalid status {status!r} for {href}")
+
+    for name in rfcs:
+        if name not in indexed:
+            errors.append(f"{RFC_INDEX}: missing entry for {name}")
+        elif name in header_status and indexed[name] != header_status[name]:
+            errors.append(
+                f"{RFC_INDEX}: status mismatch for {name} (index={indexed[name]}, header={header_status[name]})"
+            )
+    for target in sorted(set(indexed) - set(rfcs)):
+        errors.append(f"{RFC_INDEX}: index entry does not match an RFC file -> {target}")
+    return len(rfcs)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,8 @@
 # Embed the loop in an application
 
+Use this guide when embedding `agents.Session` in a host service with approval
+guards, streaming previews, projected attachments and model-attempt recovery.
+
 A reservation needs approval. After the write, the model service finishes
 the answer but the client loses its connection. The application uses the
 request ID to recover the original answer without paying for another call.

@@ -1,5 +1,6 @@
 # Working on the Go SDK
 
+Use this guide when changing code, tests, docs, or tooling in `agent-sdk-go`.
 Read the relevant [design section](DESIGN.md), exported Go comments and
 caller tests before editing. [Contributing](CONTRIBUTING.md) covers the PR
 workflow and [local checks](CONTRIBUTING.md#verify-locally). Use [llms.txt](llms.txt)
@@ -21,10 +22,15 @@ a proposal.
 
 ## Change discipline
 
-Define the smallest data shape that captures the invariant and failure modes.
-Remove redundant code in the affected path. Avoid unrelated cleanup and new
-configuration for hypothetical callers. Assert observable results, including
-negative cases. Never assert the wording of source files or documentation.
+Define the smallest data shape that captures the invariant and failure modes,
+preferring explicit state enums over scattered boolean flags. Remove dead code
+and internal compatibility shims in the affected path, while preserving public
+Go API compatibility and older journal cursors in [testdata](testdata/). Avoid
+unrelated cleanup and new configuration for hypothetical callers.
+
+Assert observable results, including negative cases, and never assert the
+wording of source files or documentation. For bug fixes, confirm the regression
+test fails without the fix and passes with it.
 
 For contract changes use the [RFC guide](.agents/skills/write-rfc/SKILL.md).
 Run the [self-review](.agents/skills/self-review/SKILL.md) before submission.
