@@ -13,8 +13,10 @@ Show one caller, its expected result and what the [current contract](../../DESIG
 
 ## Proposed contract
 
-Show the smallest public Go signatures, data or protocol changes. Describe
-what a caller observes on success, failure, cancellation and recovery.
+Show the smallest public Go signatures, data or protocol changes. Prefer
+explicit state enums over scattered boolean flags when states are mutually
+exclusive or constrained. Describe what a caller observes on success, failure,
+cancellation and recovery.
 
 ## Compatibility and authority
 
@@ -25,6 +27,8 @@ Identify what existing callers must change and who authorizes effects.
 
 Give an offline success case and a negative case with measurable outcomes.
 For persisted state include a reopen test and a count of external effects.
+For bug fixes or guard changes, state the regression case that fails without
+the invariant.
 
 ## Alternatives and open questions
 

@@ -55,27 +55,38 @@ error label for Chat Completions and Responses.
 ## Compatibility and authority
 
 - A refusal, a pause, cancellation or an uncertain effect must never become
-  permission to try again. Preserve hard stops even for wrapped errors.
+  permission to try again. Preserve hard stops even for wrapped errors
+  (including `Recoverable(..., ErrDenied)`, `ErrPaused`, or a canceled context).
   A failed handoff must never transfer control.
 - Charge the original step, call and ID. Preserve ordering in a group of
   independent reads. Keep the underlying cause out of journals, events,
   model requests and reports.
-- Preserve the distinction between failure and success after reopening.
-  Omitting zero values alone cannot prevent an older reader from treating
-  an error as a success. Review the cursor version and unkeyed Go literals
-  before accepting new fields.
+- Keep full write outputs available for reconciliation even when the model
+  receives a truncated view, and define deterministic behavior when a
+  recoverable error message itself exceeds `MaxToolOutputBytes`.
+- Preserve the distinction between failure and success after reopening without
+  breaking older cursor fixtures in [testdata](../../testdata/). Omitting zero
+  values alone cannot prevent an older reader from treating an error as a
+  success. Review the cursor version and unkeyed Go literals before accepting
+  new fields.
 
 ## Verification
 
 Use a scripted model to correct an authorized lookup, exhaust the call
 budget and encounter a denied write. Check mixed parallel reads, failed
-transfers and a canceled call. Exercise multibyte text and output limits
-smaller than the marker. Inspect local HTTP requests for all three protocols
-with streaming on and off. Reopen a journal and confirm the same bounded
-view, the original write receipt and a single external effect.
+transfers, a canceled call and wrapped hard-stop errors (`Recoverable` wrapping
+`ErrDenied`, `ErrPaused` or `context.Canceled`, ensuring removing precedence
+causes the test to fail). Exercise multibyte text and output limits smaller
+than the marker. Inspect local HTTP requests for all three protocols with
+streaming on and off. Reopen a journal and confirm the same bounded view, the
+original write receipt and a single external effect.
 
 ## Open questions
 
+- Should `Receipt` separate the model-facing bounded view from the full output
+  used for reconciliation, and should outcome state (`ok` / `error` /
+  `truncated`) use an explicit enum or separate fields so invalid boolean
+  combinations are impossible?
 - Should typed argument validation become recoverable by default or require
   explicit opt-in? How should providers represent very small byte budgets?
 - Should a recoverable handoff error skip the rest of its batch? How should

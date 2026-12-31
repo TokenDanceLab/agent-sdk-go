@@ -8,7 +8,7 @@
 
 ## Verification
 
-<!-- Include commands, outcomes and a failure case. Identify skipped or unavailable checks. Omit private logs and local paths. -->
+<!-- Include commands, outcomes and a failure case. For bug fixes, note the test that failed before the fix and passes after it. Identify skipped or unavailable checks. Omit private logs and local paths. -->
 
 ## AI assistance
 

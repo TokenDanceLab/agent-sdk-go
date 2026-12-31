@@ -1,8 +1,9 @@
 # Roadmap
 
-The goal is to let people supervise longer tasks across services and editors
-without losing track of decisions, permissions or completed work. These are
-open design problems. See [DESIGN.md](DESIGN.md) for runtime behavior and
+Use this document to see open product directions rather than shipped
+guarantees. The goal is to let people supervise longer tasks across services
+and editors without losing track of decisions, permissions or completed work.
+See [DESIGN.md](DESIGN.md) for current runtime behavior and
 [Releases](https://github.com/TokenDanceLab/agent-sdk-go/releases) for upgrades.
 
 ## Execution and recovery

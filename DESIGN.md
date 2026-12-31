@@ -1,11 +1,13 @@
 # How the SDK runs an agent
 
+Read this document when you need the current execution, recovery, protocol
+and editor runtime contracts implemented in this tree.
+
 An agent pairs a model with tools the application makes available. The SDK
 runs the model, invokes requested functions and returns their results to
 the model until it gets an answer or reaches a limit.
 
-This document describes the code in this tree. For signatures, defaults and
-examples, see the Go reference for [agents](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go),
+For signatures, defaults and examples, see the Go reference for [agents](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go),
 [providers](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/providers)
 and [sessionfile](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/sessionfile).
 Use the version selector for a release or `go doc` for the local module.

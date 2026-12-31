@@ -2,7 +2,8 @@
 
 [简体中文](quickstart.zh-CN.md) · [Overview](../README.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) · [Examples](../examples/)
 
-Use the Go version in [go.mod](../go.mod) or newer. The first run downloads
+Follow this guide to run your first Go tool agent, try multi-turn sessions
+and test the terminal demo locally. Use the Go version in [go.mod](../go.mod) or newer. The first run downloads
 modules. The [lookup example](../examples/lookup/main.go) uses a scripted
 model and a real Go function. It prints `paper in stock: 24` without an API key.
 

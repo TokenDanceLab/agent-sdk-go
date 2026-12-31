@@ -30,12 +30,16 @@ for a runnable integration.
 
 ## Compatibility and authority
 
-- Preserve the journal's consumed steps, call IDs, budget ceilings and
-  required host capabilities. Supply current callbacks and permissions on
-  resume. A new configuration must never widen a pending turn's budget.
-- Keep provider credentials and application policy out of saved configuration.
-  Preserve caller order in `Catalog.Select`. Any canonical ordering for cache
-  reuse needs a separate compatibility decision.
+- Preserve public Go API compatibility and backward reading of older journal
+  cursors in [testdata](../../testdata/) (formats 1 through 3). Preserve the
+  journal's consumed steps, call IDs, budget ceilings and required host
+  capabilities. Supply current callbacks and permissions on resume. A new
+  configuration must never widen a pending turn's budget.
+- Group new options into the smallest explicit struct or state enum for their
+  lifetime rather than adding scattered boolean flags. Keep provider
+  credentials and application policy out of saved configuration. Preserve
+  caller order in `Catalog.Select`. Any canonical ordering for cache reuse
+  needs a separate compatibility decision.
 - Keep the root package standard-library only. Applications choose their own
   configuration sources. For [tdagent](../../cmd/tdagent/README.md), the
   launching process selects credentials and flags. Project hints may narrow
