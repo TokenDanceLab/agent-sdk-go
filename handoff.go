@@ -26,7 +26,9 @@ type Handoff struct {
 }
 
 // Transfer records a confirmed handoff. AfterReceipts and AfterInputs mark
-// where the recipient's view starts in the full run audit.
+// where the recipient's view starts in the full run audit. The transfer
+// receipt itself belongs to the sender. Use the last transfer even when
+// a run returns an error or the recipient has no receipts yet.
 type Transfer struct {
 	Handoff
 	CallID                           string

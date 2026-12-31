@@ -23,7 +23,8 @@ type Controls struct {
 }
 
 // Input records a consumed user message. AfterAnswer is empty for a correction.
-// A follow-up preserves the answer that preceded it.
+// A follow-up preserves the answer that preceded it. AfterReceipts is the
+// number of preceding receipts in the containing [Turn] or [Result].
 type Input struct {
 	ID            string `json:",omitempty"`
 	Text          string

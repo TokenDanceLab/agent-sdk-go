@@ -58,10 +58,14 @@ jobs:
         shell: bash
         run: go build -o "$RUNNER_TEMP/" ./cmd/tdagent
       - if: matrix.os == 'ubuntu-24.04'
-        name: Test the core without downloaded modules and build both quickstarts
+        name: Test the core with an empty module cache
         shell: bash
         run: |
           GOPROXY=off GOMODCACHE="$(mktemp -d)" go test -mod=readonly -count=1 .
+      - if: matrix.os == 'ubuntu-24.04'
+        name: Check public links and run both quickstarts
+        run: |
+          python3 scripts/check_public_hygiene.py
           python3 scripts/check_examples.py
       - if: matrix.os == 'ubuntu-24.04'
         name: Check formatting, dependencies, concurrency and vulnerabilities

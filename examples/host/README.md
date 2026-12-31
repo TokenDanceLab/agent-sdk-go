@@ -5,13 +5,17 @@ the answer but the client loses its connection. The application uses the
 request ID to recover the original answer without paying for another call.
 
 ```sh
-go run github.com/TokenDanceLab/agent-sdk-go/examples/host@v0.6.0
+go run github.com/TokenDanceLab/agent-sdk-go/examples/host@latest
 ```
 
 The [example](main.go) uses an in-memory store and a simulated service.
 It executes two model callbacks, one tool call and one final commit.
 The [process tests](../../sessionfile/host_test.go) also terminate a real
 process on either side of the local acknowledgement.
+
+For multi-agent runs, see [handoff and receipt boundaries](../../DESIGN.md#consult-or-hand-off).
+The [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go#Host)
+lists callback signatures.
 
 ## Where the application has control
 

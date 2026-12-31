@@ -1,31 +1,31 @@
 # Working on the Go SDK
 
-Start with the [quickstart](README.md) and the [turn lifecycle](DESIGN.md).
-The [roadmap](ROADMAP.md) lists open product work. The [module](go.mod) sets
-the minimum Go version.
+Read the relevant [design section](DESIGN.md), exported Go comments and
+caller tests before editing. [Contributing](CONTRIBUTING.md) covers the PR
+workflow and [local checks](CONTRIBUTING.md#verify-locally). Use [llms.txt](llms.txt)
+to find examples. Check [RFC status](docs/rfcs/README.md) before relying on
+a proposal.
 
-## Where a change belongs
+## Package boundaries
 
-- The root package, `agents`, owns one bounded loop for runs and resumptions.
-  Keep it usable with just the Go standard library. Test it as a caller
-  through `Agent`, `Session`, and `Controls`.
-- [providers](providers/) owns wire formats, tool schemas and usage mapping.
-  Check each affected protocol with local HTTP fixtures, including streaming.
-- [sessionfile](sessionfile/) implements `SessionStore`. The root package owns
-  journal semantics. For recovery changes, reopen a real journal and count
-  external effects. Preserve the [older cursor fixtures](testdata/).
-- The [editor command](cmd/tdagent/) uses [ACP](internal/acp/) and the
-  [source tools](internal/gotools/) shared with the terminal example.
-  Keep client-specific policy out of the core.
+- Root `agents` owns the bounded loop, handoffs, history and journal
+  semantics. Keep it standard-library only. Test through the exported API.
+- [providers](providers/) owns wire formats, typed tools and usage mapping.
+  Check affected protocols with streaming and non-streaming loopback fixtures.
+- [sessionfile](sessionfile/) implements `SessionStore`. For recovery changes,
+  reopen a real journal and count external effects. Preserve the
+  [older cursor fixtures](testdata/).
+- [tdagent](cmd/tdagent/) runs [ACP](internal/acp/) over stdio and shares
+  [source tools](internal/gotools/) with the terminal demo. Test the process
+  through its protocol. Workspace files cannot grant permissions.
 
-## Verification
+## Change discipline
 
-Run `go test -count=1 ./...` and `go vet ./...` from the root. For dispatch or
-session changes, also run `go test -race ./...`. Use synthetic data and local
-fixtures. The [workflow](.github/workflows/go.yml) lists all platform checks.
+Define the smallest data shape that captures the invariant and failure modes.
+Remove redundant code in the affected path. Avoid unrelated cleanup and new
+configuration for hypothetical callers. Assert observable results, including
+negative cases. Never assert the wording of source files or documentation.
 
-Keep the [English](README.md) and [Chinese](README.zh-CN.md) quickstarts in
-sync. Run `python3 scripts/check_examples.py` to build them in fresh modules.
-Use the same tag in all installation commands. After publishing, run
-`python3 scripts/check_examples.py --release TAG` to test the public module,
-offline examples and command installation without a local replacement.
+For contract changes use the [RFC guide](.agents/skills/write-rfc/SKILL.md).
+Run the [self-review](.agents/skills/self-review/SKILL.md) before submission.
+Keep all public material free of private data and use synthetic fixtures.

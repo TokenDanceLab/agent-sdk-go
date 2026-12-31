@@ -9,7 +9,8 @@ import (
 type operationKey struct{}
 
 // OperationID identifies the session run and exact call during Execute.
-// It is empty outside a session. Use it as a destination idempotency key.
+// It is empty outside a session. The destination must record or deduplicate
+// the key for it to support reconciliation or idempotent writes.
 func OperationID(ctx context.Context) string {
 	id, _ := ctx.Value(operationKey{}).(string)
 	return id

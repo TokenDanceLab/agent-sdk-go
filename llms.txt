@@ -1,0 +1,26 @@
+# TokenDance Agent SDK for Go
+
+> Embed a bounded tool loop in Go or connect an editor over ACP. The root agents package uses only the Go standard library.
+
+## Use the SDK
+
+- [Overview](README.md) and [简体中文](README.zh-CN.md)
+- [Quickstart](docs/quickstart.md) and [快速上手](docs/quickstart.zh-CN.md)
+- [agents](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) runs models and tools, tracks receipts and resumes sessions.
+- [providers](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/providers) binds typed functions and implements three model protocols.
+- [sessionfile](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/sessionfile) opens an exclusive local journal.
+- [tdagent](cmd/tdagent/README.md) covers ACP startup, saved conversations and approval for Go file creation.
+
+## Run examples without a model account
+
+- [Tool lookup](examples/lookup/main.go) and [typed functions over loopback HTTP](providers/example_newagent_test.go)
+- [Steering](examples/steer/main.go) and [parallel reads](examples/parallel/main.go)
+- [Interrupted writes](examples/recovery/main.go) and [host approval and model recovery](examples/host/README.md)
+- [Handoffs](examples/handoff/main.go) and [reading results after cancellation](example_test.go)
+- [Terminal demo](docs/quickstart.md#explore-go-code-in-the-terminal)
+
+## Change the SDK
+
+- [Design](DESIGN.md) describes this source tree. Use local Go documentation for the exact signatures.
+- [Roadmap](ROADMAP.md) lists open goals. The [RFC index](docs/rfcs/README.md) records proposal status.
+- [Contributing](CONTRIBUTING.md) covers review and verification. [AGENTS.md](AGENTS.md) maps package boundaries.

@@ -75,3 +75,59 @@ func ExampleAgent_RunWith() {
 	// The report has been saved.
 	// Saved.
 }
+
+// A handoff succeeds, then the reviewer is interrupted before its first read.
+// The audit includes the transfer receipt even though the reviewer sees none.
+func ExampleResult() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	source := agents.Agent{
+		Model: func(context.Context, agents.Turn) (agents.Step, error) {
+			return agents.Step{Calls: []agents.Call{{ID: "1", Name: "transfer"}}}, nil
+		},
+		Execute: func(_ context.Context, c agents.Call) (string, error) {
+			if c.Name != "transfer" {
+				return "", agents.ErrDenied
+			}
+			return "accepted", nil // The local reviewer accepts this task.
+		},
+	}
+	reviewer := agents.Agent{
+		Model: func(_ context.Context, t agents.Turn) (agents.Step, error) {
+			if len(t.Inputs) == 0 {
+				return agents.Step{Text: "Ready for review."}, nil
+			}
+			fmt.Println("Receipts before follow-up in Turn:", t.Inputs[0].AfterReceipts)
+			return agents.Step{Calls: []agents.Call{{ID: "2", Name: "read"}}}, nil
+		},
+		Execute: func(ctx context.Context, c agents.Call) (string, error) {
+			cancel() // Canceled before any effect.
+			return "", errors.Join(agents.ErrDenied, ctx.Err())
+		},
+	}
+	policy := &agents.HandoffPolicy{
+		Tool: "transfer",
+		Plan: func(context.Context, agents.Call) (agents.Handoff, error) {
+			return agents.Handoff{Target: "reviewer", Prompt: "Review the order."}, nil
+		},
+		Resolve: func(context.Context, string) (agents.Agent, error) { return reviewer, nil },
+	}
+	follow := make(chan string, 1)
+	follow <- "Read the order."
+	r, err := source.RunWith(ctx, "Assign a reviewer.", agents.Controls{
+		FollowUp: follow, Host: &agents.Host{Handoffs: policy},
+	})
+	if !errors.Is(err, context.Canceled) || len(r.Transfers) == 0 {
+		panic("expected cancellation after handoff")
+	}
+	last := r.Transfers[len(r.Transfers)-1]
+	visible := r.Receipts[last.AfterReceipts:]
+	inputs := r.Inputs[last.AfterInputs:]
+	fmt.Println("Receipts before follow-up in Result:", inputs[0].AfterReceipts)
+	local := inputs[0].AfterReceipts - last.AfterReceipts
+	fmt.Println("Reviewer receipts since follow-up:", len(visible[local:]))
+	// Output:
+	// Receipts before follow-up in Turn: 0
+	// Receipts before follow-up in Result: 1
+	// Reviewer receipts since follow-up: 0
+}
