@@ -2,8 +2,10 @@
 //
 // An Agent asks the model for one decision at a time. The host checks every
 // tool call. A successful call becomes a receipt for the next decision.
-// Use a Session to retain state across runs. On error check the receipts
-// and all unconfirmed calls in Result before retrying any operation.
+// Use a [Session] to retain state across runs. Its zero value lives in
+// memory. For process recovery, supply an exclusive [SessionStore] to
+// [OpenSession] or open a local journal with sessionfile.Open. On error,
+// inspect [Result] and reconcile uncertain effects before retrying.
 //
 // The providers subpackage connects to Chat Completions, Responses and
 // Messages endpoints. A custom Model can run entirely offline.
@@ -43,6 +45,8 @@ type Agent struct {
 	Model Model
 	// Execute checks the current authority and dispatches one call. Nil denies
 	// every call. Return ErrDenied only when the call never took effect.
+	// A nil error confirms the call regardless of the output text. For a
+	// handoff, return nil only after the target accepts the transfer.
 	Execute func(context.Context, Call) (string, error)
 	// MaxSteps counts model decisions, including the final answer. Zero means eight.
 	MaxSteps int
@@ -56,7 +60,9 @@ type Agent struct {
 	IsIndependentRead func(Call) bool
 }
 
-// Turn is a snapshot of the prompt and confirmed receipts, in request order.
+// Turn is the current agent's view of the prompt and confirmed receipts.
+// After a handoff, Inputs and Receipts start at the latest [Transfer].
+// Each Input.AfterReceipts counts receipts in this Turn.
 type Turn struct {
 	// Messages is a transient host projection. It is never persisted.
 	Messages []Message `json:"-"`
@@ -98,6 +104,8 @@ type Receipt struct {
 // Result retains confirmed receipts even on error. Text is final on success
 // and when only a post-commit notification failed (ErrAfterCommit).
 // Reconcile Unconfirmed and AdditionalUnconfirmed before retrying.
+// Inputs and Receipts cover the entire run, including earlier agents.
+// Use the last [Transfer] to locate the current agent's records.
 type Result struct {
 	// Transfers records each confirmed change of control in execution order.
 	Transfers []Transfer `json:",omitempty"`
