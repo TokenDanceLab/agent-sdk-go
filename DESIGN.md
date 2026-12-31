@@ -1,8 +1,30 @@
-# Running one turn
+# How the SDK runs an agent
 
 An agent pairs a model with tools the application makes available. The SDK
 runs the model, invokes requested functions and returns their results to
 the model until it gets an answer or reaches a limit.
+
+This document describes the code in this tree. For signatures, defaults and
+examples, see the Go reference for [agents](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go),
+[providers](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/providers)
+and [sessionfile](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/sessionfile).
+Use the version selector for a release or `go doc` for the local module.
+[RFCs](docs/rfcs/README.md) record proposed changes and the reasons behind
+design decisions.
+
+## Choose the lifetime of the state
+
+| Entry point | State available after a return | After a process exit |
+| --- | --- | --- |
+| `Agent.Run` or `Agent.RunWith` | The returned `Result` | Only what the caller saved |
+| A zero-value `Session` | Completed branches and at most one pending turn | In-memory state is lost |
+| `sessionfile.Open(path)` or `agents.OpenSession(store)` | The same session API with an exclusive journal | Reopen the durable store and inspect `Pending()` before continuing |
+
+The model, executor and budgets belong to `Agent`. A `Session` owns its
+history window and any journal. Pass `Controls` to `RunWith` and `Resume`
+for per-run input, events and optional `Host` callbacks. A Host enables
+strict model reconciliation in a session. It does not add storage.
+The [editor runtime](#editor-sessions) has its own transcript format.
 
 ## From Go function to tool
 
@@ -146,10 +168,11 @@ permission immediately before a write, especially after waiting for a user.
 | Executor returns another error | Reconcile `Unconfirmed` and any `AdditionalUnconfirmed` calls. |
 | Model fails or the context is cancelled | Inspect prior receipts. A write acknowledged during cancellation stays confirmed. |
 
-Request IDs only guard against duplicates **within one run**. A fresh ID
-can still propose the same operation. Before a durable write, the host
-should record its own operation ID and use destination-side lookup or
-idempotency. A process exit discards all in-memory state.
+Call IDs guard against duplicates within one run. A fresh ID can still
+propose the same operation. In a session, the executor can pass
+`agents.OperationID(ctx)` to the destination for lookup or deduplication.
+It returns an empty string in plain `Agent.Run` and `Agent.RunWith`.
+Enforce business-level uniqueness at the destination across fresh runs.
 
 ## Hosted model decisions
 
@@ -164,8 +187,10 @@ covers status, tool approval, media references and streaming.
 A session without a Host preserves the earlier explicit retry policy.
 A model request repeated after interruption may cost tokens. Automatic
 history summarization belongs to the application and is outside the turn's
-attempt count. Persistent cursors written by v0.4 use format 2. This version
-also reads v1 cursors. Keep a backup if you need to reopen a file in v0.3.
+attempt count. The reader accepts cursor formats 1 through 3. Writes use
+format 2 until a handoff policy is checkpointed. The journal then stays
+at format 3, even after the pending turn completes. Back up the file before
+upgrading if you need to reopen it with an older reader.
 
 A v1 cursor has no model attempt ID. If the last decision is ambiguous,
 enabling a Host on resume returns `ErrModelUnresolved` with an empty
@@ -186,6 +211,9 @@ The host and the executor have separate jobs.
 2. The SDK saves the plan with the tool intent. The original `Execute` callback
    checks current authority and performs the transfer operation. It can use
    `OperationID` in a session to look up the outcome at the destination.
+   Return a nil error only after acceptance. Even `"rejected", nil` confirms
+   the transfer. Return `ErrDenied` for a proven refusal with no effect,
+   or another error if delivery is uncertain.
 3. The receipt, transfer and removal of the remaining calls are saved together
    before observers see confirmation. If delivery is uncertain, verify the
    original call and use `Session.Resolve` with its exact receipt, or discard
@@ -207,9 +235,20 @@ and skipped IDs. The selected branch's future context and summaries start at
 the last transfer. Checking out an earlier parent restores that branch's view.
 Choose the agent for each new turn explicitly.
 
-A session using handoffs writes cursor format 3. Older readers reject it.
-Other sessions keep format 2. Back up a journal before enabling handoffs if
-you need to use it with an older binary.
+### Read the recipient's results
+
+Each `Turn.Inputs` entry counts preceding receipts within `Turn.Receipts`.
+`Result.Inputs` uses offsets into the full `Result.Receipts`, including the
+transfer itself. This distinction also applies on cancellation and error.
+With no transfers the views coincide. Otherwise, take the last transfer
+`t` and use `r.Receipts[t.AfterReceipts:]` and `r.Inputs[t.AfterInputs:]`.
+For each of those inputs subtract `t.AfterReceipts` from its `AfterReceipts`
+before indexing the shorter slice. Preserve the original audit values.
+
+In the [runnable example](example_test.go) a reviewer receives a follow-up
+and its first tool is canceled. The result has one transfer receipt while
+the reviewer has zero receipts. Run `go test -run '^ExampleResult$' -v .`
+from the repository root.
 
 ## Protocol adapters
 
@@ -287,9 +326,12 @@ receipts in order before `Resume`. If all unknown calls had no effect,
 pass those exact calls to `Discard` to close the turn. A new run gets a
 new ID. Business-level idempotency remains the application's responsibility.
 
-A restart retains consumed steps and call IDs. Reattach the agent and the
-current tool selection. The first provider request rebuilds the conversation
-using user and assistant roles plus labeled data for confirmed operations.
+A restart retains consumed steps, admitted IDs and budget ceilings. Resume
+can tighten those limits. Reattach the agent, current tool selection and
+any required Host hooks. Missing required hooks or a different reserved
+handoff name yield `ErrHostRequired`. The host remains responsible for the
+actual policy in those callbacks. The first provider request rebuilds the
+conversation using user and assistant roles plus labeled data for confirmed operations.
 Native continuation resumes with the new response. Past branches and
 opaque provider reasoning do not enter the restored request.
 See the [process interruption tests](sessionfile/file_test.go) and
@@ -350,3 +392,5 @@ request includes the previous calls and receipts once, in order.
 - [Execution loop](agent_test.go) and [file effects](approval_test.go)
 - [Chat Completions](providers/model_test.go) and [native protocol round trips](providers/protocol_test.go)
 - [Concurrent runs, cancellation and credential isolation](providers/guards_test.go)
+- [Handoff visibility](handoff_test.go), [protocol views](providers/handoff_test.go) and [process recovery](sessionfile/handoff_test.go)
+- [Editor permission decisions and write receipts](cmd/tdagent/create_test.go)

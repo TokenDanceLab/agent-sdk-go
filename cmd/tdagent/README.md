@@ -1,13 +1,17 @@
 # tdagent
 
-Install with Go 1.27.5 or newer.
+Install with the Go version in [go.mod](../../go.mod) or newer.
 
 ```sh
-go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@v0.6.0
+go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@latest
 ```
 
-Alternatively, build from the repository root and configure an [Agent Client Protocol](https://agentclientprotocol.com/protocol/initialization)
-client to launch the executable with arguments `acp` and `--offline`.
+Set the executable to `tdagent` and the arguments to `acp` and `--offline` in
+your [Agent Client Protocol](https://agentclientprotocol.com/protocol/v1/initialization)
+client. If the editor cannot find it, use the full path in `go env GOBIN`
+or, when that is empty, the `bin` directory under `go env GOPATH`.
+
+To build and start a local copy from the repository root, run
 
 ```sh
 go build -o tdagent ./cmd/tdagent
@@ -105,7 +109,7 @@ the same protocol, endpoint and model. A moved or replaced project requires a
 new session. Use separate directories for different accounts on one service.
 The API key is never used as a session identifier.
 
-From a checkout, run `go test -count=1 ./cmd/tdagent` for the subprocess
+From the repository root, run `go test -count=1 ./cmd/tdagent` for the subprocess
 and local HTTP tests.
 
 ## Review a new Go file
@@ -141,4 +145,4 @@ success. `unknown` blocks additional writes in that session. Inspect the
 destination before deciding how to continue. Reopening never retries a write.
 
 To try the approval flows with a local HTTP fixture, run
-`go test -v -run TestCreatePermission ./cmd/tdagent` from a checkout.
+`go test -v -run TestCreatePermission ./cmd/tdagent` from the repository root.
