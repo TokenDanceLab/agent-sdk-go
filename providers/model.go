@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
+	"github.com/openai/openai-go/v3/shared"
 )
 
 // Protocol identifies a wire format independently of model or vendor names.
@@ -28,6 +29,48 @@ const (
 	Responses       Protocol = "responses"
 	Messages        Protocol = "messages"
 )
+
+// Effort is a cross-protocol reasoning effort level. The zero value leaves
+// the choice to the model provider. Levels are passed through: a model that
+// does not accept a level rejects the request, and the SDK surfaces that as a
+// provider error before any effect.
+type Effort string
+
+const (
+	EffortNone   Effort = "none"
+	EffortLow    Effort = "low"
+	EffortMedium Effort = "medium"
+	EffortHigh   Effort = "high"
+	EffortXHigh  Effort = "xhigh"
+	EffortMax    Effort = "max"
+)
+
+func (e Effort) valid() bool {
+	switch e {
+	case "", EffortNone, EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax:
+		return true
+	}
+	return false
+}
+
+// openAIEffort maps a validated level for the OpenAI protocols.
+func openAIEffort(e Effort) shared.ReasoningEffort {
+	switch e {
+	case EffortNone:
+		return shared.ReasoningEffortNone
+	case EffortLow:
+		return shared.ReasoningEffortLow
+	case EffortMedium:
+		return shared.ReasoningEffortMedium
+	case EffortHigh:
+		return shared.ReasoningEffortHigh
+	case EffortXHigh:
+		return shared.ReasoningEffortXhigh
+	case EffortMax:
+		return shared.ReasoningEffortMax
+	}
+	return ""
+}
 
 var (
 	// ErrConfig reports invalid options. New never probes the network.
@@ -64,6 +107,9 @@ type Config struct {
 	// MaxOutputTokens sets the output budget. Zero uses the provider default
 	// for OpenAI protocols and 1024 tokens for Messages.
 	MaxOutputTokens int64
+	// Effort sets the reasoning effort level. The zero value leaves the
+	// choice to the model provider. New rejects unknown values with ErrConfig.
+	Effort Effort
 	// OnText enables streaming. Each provisional text fragment goes to OnText
 	// first and then to the run's Host.Stream. Either can stop the step by
 	// returning an error. Only a successful Run is final.
@@ -87,6 +133,9 @@ var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // New returns a reusable model callback. Supply a key explicitly or pass an
 // empty string for anonymous requests. No provider environment is consulted.
 func New(cfg Config, key string) (agents.Model, error) {
+	if !cfg.Effort.valid() {
+		return nil, fmt.Errorf("%w: unknown reasoning effort %q", ErrConfig, cfg.Effort)
+	}
 	u, err := url.Parse(cfg.BaseURL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
 		u.Fragment != "" || strings.TrimSpace(cfg.Model) == "" || strings.ContainsAny(key, "\r\n") || cfg.MaxOutputTokens < 0 {

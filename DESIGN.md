@@ -334,6 +334,14 @@ and its first tool is canceled. The full result has one transfer receipt while
 handle requests and streamed events. Each adapter maps the provider's
 native history back to the same `Step` and `Receipt` interface.
 
+Set `Config.Effort` to carry one reasoning level to any protocol. The zero
+value leaves the choice to the provider and sends no effort field. Responses
+sends `reasoning.effort`, Chat Completions sends `reasoning_effort`, and
+Messages sends `output_config.effort` (`low`, `medium`, `high`, `xhigh`,
+`max`) or `thinking: {type: "disabled"}` for `none`. Levels are passed
+through; unknown values fail `providers.New` with `ErrConfig` before any
+request. See [RFC-0005](docs/rfcs/0005-reasoning-effort.md).
+
 | Protocol | Native continuation | Stream completion |
 | --- | --- | --- |
 | Chat Completions | Assistant tool calls and a `tool` message linked by `tool_call_id` | Finish reason followed by `[DONE]` |

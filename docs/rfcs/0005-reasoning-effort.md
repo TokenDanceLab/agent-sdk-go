@@ -4,6 +4,7 @@
 - Scope — `providers` and callers that build `providers.Config`
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [lifecycle hooks](0003-lifecycle-hooks-and-middleware.md), [protocol adapters](../../DESIGN.md#protocol-adapters)
 - Discussion — [PR #11](https://github.com/TokenDanceLab/agent-sdk-go/pull/11)
+- Implementation — [PR #13](https://github.com/TokenDanceLab/agent-sdk-go/pull/13)
 - Decision — Accepted on 2027-01-02: Shape A, one `Effort` level with `none`, `low`, `medium`, `high`, `xhigh`, `max` and a zero value that leaves the choice to the provider. The budget value object stays out until a consumer needs it.
 
 ## Problem
