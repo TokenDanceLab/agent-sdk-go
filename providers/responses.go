@@ -19,6 +19,9 @@ func (e endpoint) responses(key string) agents.Model {
 	if e.MaxOutputTokens > 0 {
 		base.MaxOutputTokens = oa.Int(e.MaxOutputTokens)
 	}
+	if e.Effort != "" {
+		base.Reasoning = r.ReasoningParam{Effort: openAIEffort(e.Effort)}
+	}
 	if len(e.tools) > 0 {
 		base.ParallelToolCalls = oa.Bool(e.AllowMultipleCalls)
 	}

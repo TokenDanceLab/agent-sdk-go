@@ -15,6 +15,9 @@ func (e endpoint) chat(key string) agents.Model {
 	if e.MaxOutputTokens != 0 {
 		base.MaxCompletionTokens = oa.Int(e.MaxOutputTokens)
 	}
+	if e.Effort != "" {
+		base.ReasoningEffort = openAIEffort(e.Effort)
+	}
 	if len(e.tools) > 0 {
 		base.ParallelToolCalls = oa.Bool(e.AllowMultipleCalls)
 	}

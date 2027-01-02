@@ -11,6 +11,22 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
 )
 
+func messageEffort(e Effort) a.OutputConfigEffort {
+	switch e {
+	case EffortLow:
+		return a.OutputConfigEffortLow
+	case EffortMedium:
+		return a.OutputConfigEffortMedium
+	case EffortHigh:
+		return a.OutputConfigEffortHigh
+	case EffortXHigh:
+		return a.OutputConfigEffortXhigh
+	case EffortMax:
+		return a.OutputConfigEffortMax
+	}
+	return ""
+}
+
 func (e endpoint) messages(key string) agents.Model {
 	// The Messages service supplies the v1 path segment itself.
 	opts := []option.RequestOption{
@@ -24,6 +40,13 @@ func (e endpoint) messages(key string) agents.Model {
 	base := a.MessageNewParams{Model: a.Model(e.Model), MaxTokens: e.MaxOutputTokens}
 	if base.MaxTokens == 0 {
 		base.MaxTokens = 1024
+	}
+	switch e.Effort {
+	case EffortNone:
+		disabled := a.NewThinkingConfigDisabledParam()
+		base.Thinking = a.ThinkingConfigParamUnion{OfDisabled: &disabled}
+	case EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax:
+		base.OutputConfig.Effort = messageEffort(e.Effort)
 	}
 	if e.Instructions != "" {
 		base.System = []a.TextBlockParam{{Text: e.Instructions}}
