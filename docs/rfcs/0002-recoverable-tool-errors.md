@@ -1,7 +1,8 @@
 # RFC-0002 · Recoverable tool errors and output limits
 
-- Status — Accepted
-- Decision — Accepted for implementation (use explicit `ReceiptStatus` + separated `ModelOutput`, default recoverable argument validation in `providers.Func`, cursor format 4)
+- Status — Implemented
+- Decision — Accepted and implemented (explicit `ReceiptStatus` + separated `ModelOutput`, default recoverable argument validation in `providers.Func`, cursor format 4)
+- Tests — [toolerror_test.go](../../toolerror_test.go), [providers/toolerror_test.go](../../providers/toolerror_test.go)
 - Scope — `agents`, `providers` and the workspace tools
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [executor outcomes](../../DESIGN.md#authority-and-failure)
 
@@ -16,12 +17,11 @@ error string loses the distinction between data and failure.
 A large successful read can also crowd out the next decision. Truncating
 the only copy of a write receipt can make reconciliation impossible.
 
-## Accepted contract
+## Implemented contract
 
-These additions are accepted for implementation. The published
-[Go API](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) retains the
-current rules until the implementation PRs merge and this RFC is marked
-`Implemented`.
+This contract is implemented on `main`. See [DESIGN.md](../../DESIGN.md) and
+the exported Go comments for ongoing behavior; this proposal body is frozen as
+a record of the design decision.
 
 ```go
 // In package agents.

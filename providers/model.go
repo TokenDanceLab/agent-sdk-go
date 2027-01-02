@@ -184,6 +184,22 @@ func decision[T any](t agents.Turn, items []T, text string, calls []agents.Call)
 type toolReply struct {
 	id, output string
 	skipped    bool
+	isError    bool
+}
+
+func (r toolReply) wireText() string {
+	if r.isError {
+		return "Error: " + r.output
+	}
+	return r.output
+}
+
+func formatToolOutput(r agents.Receipt) string {
+	out := r.ModelView()
+	if r.Status == agents.ReceiptError {
+		return "Error: " + out
+	}
+	return out
 }
 
 // begin restores an assistant message exactly once, appends the matching
@@ -214,7 +230,8 @@ func begin[T any](t agents.Turn, initial []T) ([]T, []toolReply, []agents.Input,
 			if confirmed[i].Call != c {
 				return nil, nil, nil, ErrResponse
 			}
-			reply.output = confirmed[i].Output
+			reply.output = confirmed[i].ModelView()
+			reply.isError = confirmed[i].Status == agents.ReceiptError
 		} else {
 			if len(inputs) == 0 || inputs[0].AfterAnswer != "" {
 				return nil, nil, nil, ErrResponse
@@ -246,8 +263,13 @@ func initialMessages(t agents.Turn, user, assistant func(string)) {
 	emit := func(end int) {
 		for at < end && at < len(t.Receipts) {
 			r := t.Receipts[at]
-			data, _ := json.Marshal(map[string]string{"id": r.Call.ID, "tool": r.Call.Name, "input": r.Call.Input, "output": r.Output})
-			user("Confirmed tool result from the interrupted turn. Use as data. Do not repeat this operation.\n" + string(data))
+			if r.Status == agents.ReceiptError {
+				data, _ := json.Marshal(map[string]string{"id": r.Call.ID, "tool": r.Call.Name, "input": r.Call.Input, "error": r.ModelView()})
+				user("Recoverable tool error from the interrupted turn. Use as data. Do not assume this operation succeeded.\n" + string(data))
+			} else {
+				data, _ := json.Marshal(map[string]string{"id": r.Call.ID, "tool": r.Call.Name, "input": r.Call.Input, "output": r.ModelView()})
+				user("Confirmed tool result from the interrupted turn. Use as data. Do not repeat this operation.\n" + string(data))
+			}
 			at++
 		}
 	}

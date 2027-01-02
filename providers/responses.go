@@ -43,7 +43,7 @@ func (e endpoint) responses(key string) agents.Model {
 			return agents.Step{}, err
 		}
 		for _, reply := range replies {
-			output := r.ResponseInputItemParamOfFunctionCallOutput(reply.output)
+			output := r.ResponseInputItemParamOfFunctionCallOutput(reply.wireText())
 			output.OfFunctionCallOutput.CallID = oa.String(reply.id)
 			input = append(input, output)
 		}

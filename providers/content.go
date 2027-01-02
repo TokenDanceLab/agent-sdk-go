@@ -71,7 +71,7 @@ func checkContent(protocol Protocol, messages []agents.Message) error {
 					return fmt.Errorf("%w: expected a function name and JSON object", ErrConfig)
 				}
 			case agents.ResultBlock:
-				if !utf8.ValidString(b.Receipt.Output) {
+				if !utf8.ValidString(b.Receipt.Output) || !utf8.ValidString(b.Receipt.ModelOutput) {
 					return fmt.Errorf("%w: invalid tool output", ErrConfig)
 				}
 			}
@@ -120,7 +120,7 @@ func chatContent(dst []oa.ChatCompletionMessageParamUnion, messages []agents.Mes
 			dst = append(dst, oa.ChatCompletionMessageParamUnion{OfAssistant: &msg})
 		case "tool":
 			for _, b := range m.Content {
-				dst = append(dst, oa.ToolMessage(b.Receipt.Output, b.Receipt.Call.ID))
+				dst = append(dst, oa.ToolMessage(formatToolOutput(*b.Receipt), b.Receipt.Call.ID))
 			}
 		}
 	}
@@ -162,7 +162,7 @@ func responseContent(messages []agents.Message) ([]r.ResponseInputItemUnionParam
 				c := b.Call
 				dst = append(dst, r.ResponseInputItemParamOfFunctionCall(c.Input, c.ID, c.Name))
 			case agents.ResultBlock:
-				output := r.ResponseInputItemParamOfFunctionCallOutput(b.Receipt.Output)
+				output := r.ResponseInputItemParamOfFunctionCallOutput(formatToolOutput(*b.Receipt))
 				output.OfFunctionCallOutput.CallID = oa.String(b.Receipt.Call.ID)
 				dst = append(dst, output)
 			}
@@ -202,8 +202,9 @@ func messageContent(messages []agents.Message) ([]a.MessageParam, error) {
 				c := b.Call
 				part = a.NewToolUseBlock(c.ID, json.RawMessage(c.Input), c.Name)
 			case agents.ResultBlock:
-				part = a.NewToolResultBlock(b.Receipt.Call.ID, b.Receipt.Output, false)
-				if b.Receipt.Output == "" {
+				view := b.Receipt.ModelView()
+				part = a.NewToolResultBlock(b.Receipt.Call.ID, view, b.Receipt.Status == agents.ReceiptError)
+				if view == "" {
 					part.OfToolResult.Content = nil
 				}
 			}

@@ -107,7 +107,7 @@ func (s *Session) load() error {
 	if head == nil && len(rows) == 0 {
 		return nil
 	}
-	if json.Unmarshal(head, &s.cursor) != nil || (s.cursor.Version < 1 || s.cursor.Version > 3) || s.cursor.Head > uint64(len(rows)) {
+	if json.Unmarshal(head, &s.cursor) != nil || (s.cursor.Version < 1 || s.cursor.Version > 4) || s.cursor.Head > uint64(len(rows)) {
 		return ErrSessionData
 	}
 	for i, b := range rows {
@@ -122,13 +122,14 @@ func (s *Session) load() error {
 		} else if e.RunID == "" || e.Result.Text == "" {
 			return ErrSessionData
 		}
-		if !e.Result.validTransfers() || (len(e.Result.Transfers) > 0 && s.cursor.Version < 3) {
+		if !e.Result.validTransfers() || (len(e.Result.Transfers) > 0 && s.cursor.Version < 3) ||
+			!validReceipts(e.Result.Receipts) || (hasV4Receipts(e.Result.Receipts) && s.cursor.Version < 4) {
 			return ErrSessionData
 		}
 		s.entries = append(s.entries, e)
 	}
 	if r := s.cursor.Run; r != nil {
-		if !r.valid() || (r.HandoffTool != "" && s.cursor.Version < 3) {
+		if !r.valid() || (r.HandoffTool != "" && s.cursor.Version < 3) || (hasV4Receipts(r.Result.Receipts) && s.cursor.Version < 4) {
 			return ErrSessionData
 		}
 		r.interrupt()
@@ -146,8 +147,11 @@ func (s *Session) ancestor(at, want uint64) bool {
 // Mutations hold writer. Readers see only committed snapshots.
 func (s *Session) commit(head uint64, run *checkpoint, entry *Entry) error {
 	c := cursor{Version: 2, Head: head, Run: run.clone()}
-	// Old readers must not ignore a visibility boundary after a handoff.
-	if s.cursor.Version == 3 || (run != nil && run.HandoffTool != "") {
+	// Old readers must not ignore a visibility boundary after a handoff or
+	// mistake a recoverable error or bounded receipt for an unbounded success.
+	if s.cursor.Version >= 4 || (run != nil && hasV4Receipts(run.Result.Receipts)) || (entry != nil && hasV4Receipts(entry.Result.Receipts)) {
+		c.Version = 4
+	} else if s.cursor.Version == 3 || (run != nil && run.HandoffTool != "") {
 		c.Version = 3
 	}
 	if entry != nil {
@@ -201,7 +205,7 @@ func (r *checkpoint) valid() bool {
 	if (r.Result.Unconfirmed == nil && len(r.Result.AdditionalUnconfirmed) > 0) || (r.Answer != "" && (len(r.Waiting) > 0 || r.Result.Unconfirmed != nil)) {
 		return false
 	}
-	if !r.validHandoffs() {
+	if !r.validHandoffs() || !validReceipts(r.Result.Receipts) {
 		return false
 	}
 	last := 0

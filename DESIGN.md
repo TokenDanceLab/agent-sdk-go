@@ -41,10 +41,12 @@ For a custom model use `providers.Bind` to get the definitions and executor.
 For a custom schema, use `providers.New` with `Config.Tools` and provide
 your own executor.
 
-Each call is checked before its handler runs. Invalid arguments are denied.
-The handler owns permissions and business rules. A string result is passed
-through. Other results are encoded as JSON. A failure to encode the result
-after execution leaves that operation unconfirmed.
+Each call is checked before its handler runs. Invalid JSON, schema mismatches
+and unknown fields return a recoverable tool error by default so the model can
+fix the arguments within its remaining budget. Unknown tool names and canceled
+contexts remain denied. The handler owns permissions and business rules. A
+string result is passed through. Other results are encoded as JSON. A failure
+to encode the result after execution leaves that operation unconfirmed.
 
 ## One execution loop
 
@@ -107,7 +109,7 @@ including an error return, ends with one `RunFinished` event.
 | --- | --- |
 | `ModelStarted` | A decision step started. |
 | `ToolRequested` | One call is about to enter the executor. A correction or cancellation can still prevent it. |
-| `ToolConfirmed`, `ToolDenied`, `ToolUnconfirmed`, `ToolSkipped` | A receipt exists, permission was denied, the effect is unknown, or the call never started. |
+| `ToolConfirmed`, `ToolErrored`, `ToolDenied`, `ToolUnconfirmed`, `ToolSkipped` | A receipt exists, a model-correctable error was recorded, permission was denied, the effect is unknown, or the call never started. |
 | `Steered`, `FollowedUp` | The run accepted a correction or a new task. |
 | `Answered` | One answer completed. A queued follow-up may still run. |
 | `RunFinished` | Inspect the outcome and the returned result. An uncertain effect takes priority over cancellation. |
@@ -165,10 +167,17 @@ permission immediately before a write, especially after waiting for a user.
 
 | Outcome | What the host can rely on |
 | --- | --- |
-| Success | `Text` is final. Each confirmed tool call has a receipt. |
+| Success | `Text` is final. Each confirmed tool call has a receipt (`ReceiptOK`). |
+| Executor returns `Recoverable(...)` | The call had no effect. Only the safe message enters a `ReceiptError` receipt so the model can adjust within its budget. Hard stops (`ErrDenied`, `ErrPaused`, cancellation) still take precedence even when wrapped. |
 | Executor returns `ErrDenied` | The host guarantees that the refused call had no effect. |
 | Executor returns another error | Reconcile `Unconfirmed` and any `AdditionalUnconfirmed` calls. |
 | Model fails or the context is cancelled | Inspect prior receipts. A write acknowledged during cancellation stays confirmed. |
+
+Set `Agent.MaxToolOutputBytes` to bound the UTF-8 byte length of a single tool
+output (or recoverable error message) sent to the model. Full authoritative
+outputs stay on `Receipt.Output` for reconciliation while `Receipt.ModelOutput`
+and `Receipt.ModelView()` hold the bounded model-facing view. On resume, saved
+receipts replay their stored `ModelView()` unchanged.
 
 Call IDs guard against duplicates within one run. A fresh ID can still
 propose the same operation. In a session, the executor can pass
@@ -189,10 +198,13 @@ covers status, tool approval, media references and streaming.
 A session without a Host preserves the earlier explicit retry policy.
 A model request repeated after interruption may cost tokens. Automatic
 history summarization belongs to the application and is outside the turn's
-attempt count. The reader accepts cursor formats 1 through 3. Writes use
-format 2 until a handoff policy is checkpointed. The journal then stays
-at format 3, even after the pending turn completes. Back up the file before
-upgrading if you need to reopen it with an older reader.
+attempt count. The reader accepts cursor formats 1 through 4. Writes use
+format 2 until a handoff policy upgrades the journal to format 3, or a
+recoverable error or bounded receipt upgrades it to format 4. Once upgraded,
+the journal stays at that version even after the pending turn completes so
+older readers reject it with `ErrSessionData` instead of misreading visibility
+boundaries or error receipts. Back up the file before upgrading if you need to
+reopen it with an older reader.
 
 A v1 cursor has no model attempt ID. If the last decision is ambiguous,
 enabling a Host on resume returns `ErrModelUnresolved` with an empty
@@ -395,4 +407,5 @@ request includes the previous calls and receipts once, in order.
 - [Chat Completions](providers/model_test.go) and [native protocol round trips](providers/protocol_test.go)
 - [Concurrent runs, cancellation and credential isolation](providers/guards_test.go)
 - [Handoff visibility](handoff_test.go), [protocol views](providers/handoff_test.go) and [process recovery](sessionfile/handoff_test.go)
+- [Recoverable tool errors, output bounds and cursor v4](toolerror_test.go) and [protocol encoding](providers/toolerror_test.go)
 - [Editor permission decisions and write receipts](cmd/tdagent/create_test.go)

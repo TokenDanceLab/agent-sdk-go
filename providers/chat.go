@@ -42,7 +42,7 @@ func (e endpoint) chat(key string) agents.Model {
 			return agents.Step{}, err
 		}
 		for _, reply := range replies {
-			messages = append(messages, oa.ToolMessage(reply.output, reply.id))
+			messages = append(messages, oa.ToolMessage(reply.wireText(), reply.id))
 		}
 		for _, input := range inputs {
 			messages = append(messages, oa.UserMessage(input.Text))

@@ -45,7 +45,13 @@ func (p Project) Read(ctx context.Context, a FileArg) (string, error) {
 		}
 		path = filepath.Join(path, part)
 		info, err := p.Root.Lstat(path)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "", agents.Recoverable("file not found; use search to find a Go file", err)
+			}
+			return "", agents.ErrDenied
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
 			return "", agents.ErrDenied
 		}
 	}
@@ -54,24 +60,39 @@ func (p Project) Read(ctx context.Context, a FileArg) (string, error) {
 	}
 	info, err := p.Root.Stat(a.Path)
 	const limit = 32 << 10
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", agents.Recoverable("file not found; use search to find a Go file", err)
+		}
 		return "", agents.ErrDenied
+	}
+	if !info.Mode().IsRegular() {
+		return "", agents.Recoverable("path is not a regular Go file", nil)
+	}
+	if info.Size() > limit {
+		return "", agents.Recoverable("file exceeds the 32 KiB read limit", nil)
 	}
 	f, err := p.Root.Open(a.Path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", agents.Recoverable("file not found; use search to find a Go file", err)
+		}
 		return "", agents.ErrDenied
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(b) > limit {
+	if err != nil {
 		return "", agents.ErrDenied
+	}
+	if len(b) > limit {
+		return "", agents.Recoverable("file exceeds the 32 KiB read limit", nil)
 	}
 	return string(b), nil
 }
 
 func (p Project) Search(ctx context.Context, a SearchArg) (string, error) {
 	if strings.TrimSpace(a.Text) == "" {
-		return "", agents.ErrDenied
+		return "", agents.Recoverable("search text must not be empty", nil)
 	}
 	var hits []string
 	files := 0
@@ -96,7 +117,8 @@ func (p Project) Search(ctx context.Context, a SearchArg) (string, error) {
 		}
 		files++
 		src, err := p.Read(ctx, FileArg{path})
-		if errors.Is(err, agents.ErrDenied) {
+		var te *agents.ToolError
+		if errors.Is(err, agents.ErrDenied) || errors.As(err, &te) {
 			return nil
 		}
 		if err != nil {

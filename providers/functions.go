@@ -43,14 +43,20 @@ func Func[In, Out any](name, description string, handler func(context.Context, I
 	return Function{
 		spec: Tool{Name: name, Description: description, Parameters: params},
 		invoke: func(ctx context.Context, raw string) (string, error) {
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("%w: %w", agents.ErrDenied, ctx.Err())
+			}
 			var data any
 			var in In
 			b := []byte(raw)
-			if jsonv2.Unmarshal(b, &data) != nil || valid.Validate(data) != nil || jsonv2.Unmarshal(b, &in, jsonv2.RejectUnknownMembers(true)) != nil {
-				return "", fmt.Errorf("%w: invalid arguments for %s", agents.ErrDenied, name)
+			if err := jsonv2.Unmarshal(b, &data); err != nil {
+				return "", agents.Recoverable(fmt.Sprintf("invalid JSON arguments for %s: fix the arguments and try again", name), err)
 			}
-			if ctx.Err() != nil {
-				return "", fmt.Errorf("%w: %w", agents.ErrDenied, ctx.Err())
+			if err := valid.Validate(data); err != nil {
+				return "", agents.Recoverable(fmt.Sprintf("arguments for %s do not match its schema: fix the arguments and try again", name), err)
+			}
+			if err := jsonv2.Unmarshal(b, &in, jsonv2.RejectUnknownMembers(true)); err != nil {
+				return "", agents.Recoverable(fmt.Sprintf("arguments for %s contain unknown or invalid fields: fix the arguments and try again", name), err)
 			}
 			out, err := handler(ctx, in)
 			if err != nil {

@@ -53,7 +53,7 @@ func (e endpoint) messages(key string) agents.Model {
 		}
 		var blocks []a.ContentBlockParamUnion
 		for _, reply := range replies {
-			blocks = append(blocks, a.NewToolResultBlock(reply.id, reply.output, reply.skipped))
+			blocks = append(blocks, a.NewToolResultBlock(reply.id, reply.output, reply.skipped || reply.isError))
 		}
 		for _, input := range inputs {
 			blocks = append(blocks, a.NewTextBlock(input.Text))

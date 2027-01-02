@@ -62,7 +62,7 @@ func (b Block) validFor(role string) bool {
 		return role == "assistant" && c != nil && strings.TrimSpace(c.ID) != "" && strings.TrimSpace(c.Name) != "" &&
 			utf8.ValidString(c.ID) && utf8.ValidString(c.Name) && b == (Block{Kind: CallBlock, Call: c})
 	case ResultBlock:
-		return role == "tool" && b.Receipt != nil && b == (Block{Kind: ResultBlock, Receipt: b.Receipt})
+		return role == "tool" && b.Receipt != nil && validReceiptStatus(b.Receipt.Status) && b == (Block{Kind: ResultBlock, Receipt: b.Receipt})
 	}
 	return false
 }
