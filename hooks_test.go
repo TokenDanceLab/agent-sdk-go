@@ -953,6 +953,35 @@ func TestHookPrecedence(t *testing.T) {
 		}
 	})
 
+	t.Run("model next error kept when hook returns another error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			modelErr   error
+			wantStatus agents.ModelStatus
+		}{
+			{"failed", agents.ErrModelFailed, agents.ModelFailed},
+			{"unknown", errors.New("transport"), agents.ModelUnknown},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var s agents.Session
+				hookErr := errors.New("hook diagnostic")
+				a := agents.Agent{Model: func(context.Context, agents.Turn) (agents.Step, error) {
+					return agents.Step{}, tc.modelErr
+				}}
+				r, err := s.RunWith(t.Context(), a, "x", agents.Controls{
+					Host: &agents.Host{},
+					Hooks: &agents.Hooks{AroundModel: func(ctx context.Context, call agents.ModelCall, next func(context.Context) (agents.Step, error)) (agents.Step, error) {
+						_, _ = next(ctx)
+						return agents.Step{}, hookErr
+					}},
+				})
+				if !errors.Is(err, tc.modelErr) || !errors.Is(err, hookErr) || len(r.Attempts) != 1 || r.Attempts[0].Status != tc.wantStatus {
+					t.Fatalf("res=%+v err=%v", r, err)
+				}
+			})
+		}
+	})
+
 	for _, hookErr := range []error{errors.New("blocked by hook"), nil} {
 		name := "error"
 		if hookErr == nil {
