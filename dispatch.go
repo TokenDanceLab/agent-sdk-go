@@ -90,21 +90,23 @@ func (a Agent) groupSize(calls []Call, handoffTool string) int {
 
 type outcome struct {
 	output     string
-	err        error
+	err        error // returned failure, including hook diagnostics
+	classify   error // classification source; defaults to err
+	confirmErr error // confirmed success that still stops the run
 	panicValue any
 }
 
 func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) error {
 	if len(calls) == 1 {
-		out, err := a.execute(ctx, x, calls[0])
-		return x.record(ctx, a.MaxToolOutputBytes, calls, []outcome{{output: out, err: err}})
+		out := a.execute(ctx, x, calls[0])
+		return x.record(ctx, a.MaxToolOutputBytes, calls, []outcome{out})
 	}
 	results := make([]outcome, len(calls))
 	var wg sync.WaitGroup
 	for i, c := range calls {
 		wg.Go(func() {
 			defer func() { results[i].panicValue = recover() }()
-			results[i].output, results[i].err = a.execute(ctx, x, c)
+			results[i] = a.execute(ctx, x, c)
 		})
 	}
 	wg.Wait()
@@ -116,14 +118,66 @@ func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) err
 	return x.record(ctx, a.MaxToolOutputBytes, calls, results)
 }
 
-func (a Agent) execute(ctx context.Context, x *execution, c Call) (string, error) {
+func (a Agent) execute(ctx context.Context, x *execution, c Call) (out outcome) {
+	opID := ""
 	if x.session != nil {
 		if err := ctx.Err(); err != nil {
-			return "", errors.Join(ErrDenied, err)
+			out.err = errors.Join(ErrDenied, err)
+			return out
 		}
-		ctx = context.WithValue(ctx, operationKey{}, x.RunID+"/"+c.ID)
+		opID = x.RunID + "/" + c.ID
+		ctx = context.WithValue(ctx, operationKey{}, opID)
 	}
-	return a.Execute(ctx, c)
+	h := x.control.Hooks
+	if h == nil || h.AroundTool == nil {
+		out.output, out.err = a.Execute(ctx, c)
+		return out
+	}
+	call := ToolCall{RunID: x.RunID, OperationID: opID, Step: x.Result.Steps, Call: c}
+	called := 0
+	var firstOut string
+	var firstErr error
+	next := func(nctx context.Context) (string, error) {
+		called++
+		if called > 1 {
+			return "", ErrHook
+		}
+		output, err := a.Execute(nctx, c)
+		firstOut, firstErr = output, err
+		return output, err
+	}
+	output, hookErr := h.AroundTool(ctx, call, next)
+	if called == 0 {
+		err := hookErr
+		if err == nil {
+			err = errors.Join(ErrHook, ErrDenied)
+		}
+		return outcome{err: joinCtxErr(ctx, err), classify: err}
+	}
+	if firstErr != nil {
+		ret := firstErr
+		if hookErr != nil {
+			ret = joinHookErr(firstErr, hookErr)
+		}
+		return outcome{err: joinCtxErr(ctx, ret), classify: firstErr}
+	}
+	if hookErr == nil {
+		return outcome{output: output}
+	}
+	ctxErr := ctx.Err()
+	if onlyHookCtxError(hookErr, ctxErr) {
+		confirmed := output
+		if confirmed == "" {
+			confirmed = firstOut
+		}
+		return outcome{output: confirmed, confirmErr: ctxErr}
+	}
+	classify := hookDiagnostic(hookErr)
+	ret := classify
+	if ctxErr != nil && !errors.Is(ret, ctxErr) {
+		ret = errors.Join(ret, ctxErr)
+	}
+	return outcome{err: ret, classify: classify}
 }
 
 func (r *Result) uncertain(c Call) {
@@ -135,7 +189,7 @@ func (r *Result) uncertain(c Call) {
 }
 
 func (x *execution) record(ctx context.Context, maxOutputBytes int, calls []Call, results []outcome) error {
-	var failure error
+	var failure, stop error
 	kinds := make([]EventKind, len(results))
 	handoffErrored := false
 	for i, item := range results {
@@ -146,9 +200,16 @@ func (x *execution) record(ctx context.Context, maxOutputBytes int, calls []Call
 				ModelOutput: boundOutput(item.output, maxOutputBytes),
 			})
 			kinds[i] = ToolConfirmed
+			if item.confirmErr != nil {
+				stop = joinErr(stop, item.confirmErr)
+			}
 			continue
 		}
-		if msg, ok := recoverableToolError(ctx, item.err); ok {
+		classify := item.classify
+		if classify == nil {
+			classify = item.err
+		}
+		if msg, ok := recoverableToolError(ctx, classify); ok {
 			x.Result.Receipts = append(x.Result.Receipts, Receipt{
 				Call:        calls[i],
 				Output:      msg,
@@ -161,7 +222,7 @@ func (x *execution) record(ctx context.Context, maxOutputBytes int, calls []Call
 			}
 			continue
 		}
-		if !errors.Is(item.err, ErrDenied) {
+		if !errors.Is(classify, ErrDenied) {
 			x.Result.uncertain(calls[i])
 			kinds[i] = ToolUnconfirmed
 		} else {
@@ -172,11 +233,7 @@ func (x *execution) record(ctx context.Context, maxOutputBytes int, calls []Call
 		if ctx.Err() != nil && errors.As(err, &te) && !errors.Is(err, ctx.Err()) {
 			err = errors.Join(ctx.Err(), err)
 		}
-		if failure == nil {
-			failure = err
-		} else {
-			failure = errors.Join(failure, err)
-		}
+		failure = joinErr(failure, err)
 	}
 	x.InFlight = 0
 	x.Waiting = x.Waiting[len(calls):]
@@ -195,7 +252,7 @@ func (x *execution) record(ctx context.Context, maxOutputBytes int, calls []Call
 	}
 	// Observers may terminate the process. First persist all sibling outcomes.
 	if err := x.save(); err != nil {
-		return errors.Join(err, failure)
+		return errors.Join(err, failure, stop)
 	}
 	for i := range results {
 		x.control.emit(kinds[i], x.Result.Steps, calls[i])
@@ -203,5 +260,5 @@ func (x *execution) record(ctx context.Context, maxOutputBytes int, calls []Call
 	if failure != nil || transferring {
 		x.control.skip(x.Result.Steps, remaining)
 	}
-	return failure
+	return joinErr(failure, stop)
 }

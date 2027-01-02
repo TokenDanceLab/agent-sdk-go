@@ -24,9 +24,9 @@ design decisions.
 
 The model, executor and budgets belong to `Agent`. A `Session` owns its
 history window and any journal. Pass `Controls` to `RunWith` and `Resume`
-for per-run input, events and optional `Host` callbacks. A Host enables
-strict model reconciliation in a session. It does not add storage.
-The [editor runtime](#editor-sessions) has its own transcript format.
+for per-run input, events, optional `Host` callbacks and runtime `Hooks`. A
+Host enables strict model reconciliation in a session. It does not add
+storage. The [editor runtime](#editor-sessions) has its own transcript format.
 
 ## From Go function to tool
 
@@ -113,6 +113,62 @@ including an error return, ends with one `RunFinished` event.
 | `Steered`, `FollowedUp` | The run accepted a correction or a new task. |
 | `Answered` | One answer completed. A queued follow-up may still run. |
 | `RunFinished` | Inspect the outcome and the returned result. An uncertain effect takes priority over cancellation. |
+
+## Lifecycle hooks
+
+`Controls.Hooks` attaches runtime-only cross-cutting callbacks to one run.
+Hooks are never persisted, are not part of `Host.policy`, do not change the
+cursor format and require no journal migration. A resumed session may attach
+different hooks or none. Shared `Hooks` and the callbacks they call must be
+safe for concurrent use. Three callbacks cover the loop boundaries:
+
+- `AroundModel(ctx, ModelCall, next)` wraps one model attempt after projection,
+  the `BeforeModel` guard, `ModelStarted` and the attempt checkpoint save.
+  `ModelCall` carries `RunID`, `AttemptID`, `Step` and a `Turn` snapshot whose
+  `Continuation` is nil. `ctx` carries the attempt reporter, so `AttemptID`,
+  `ReportModel` and `EmitText` work inside the hook as they do inside `Model`.
+- `AroundTool(ctx, ToolCall, next)` wraps one authorized tool execution after
+  `ToolRequested`, the `BeforeTools` guard, corrections, handoff planning and
+  the in-flight save. `ToolCall` carries `RunID`, `OperationID` (the same value
+  as `OperationID(ctx)`, empty outside a session), `Step` and the exact `Call`.
+  `ctx` carries the operation key.
+- `OnRunFinish(ctx, RunSummary)` runs once on every normal return of `RunWith`,
+  `Run` or `Resume`, including error and cancellation returns, after the final
+  result and any turn commit or `Committed` stream, and before `RunFinished`.
+  `RunSummary` holds a `Result` snapshot and the returned error; mutating it
+  cannot change the return. `RunID` is empty when validation failed before a
+  turn was created or loaded. A panic in a callback or hook skips
+  `OnRunFinish` and propagates unchanged.
+
+Model attempt order is `Host.Project` → `Host.Before` (`BeforeModel`) →
+`ModelStarted` → attempt save → `AroundModel` → `Model` → decision validation
+and save → `Host.Stream` (`Accepted`). Tool order is `ToolRequested` →
+`Host.Before` (`BeforeTools`) → correction and context checks → handoff `Plan`
+→ intent and in-flight save → `AroundTool` → `Execute` → outcomes saved →
+outcome event per call in request order → `ToolSkipped`. Hooks are not called
+for work stopped before these points, such as a guard denial or pause, a
+correction, a skipped sibling, a failed handoff plan, `Execute == nil` or an
+exhausted budget. Independent parallel reads call `AroundTool` concurrently;
+receipts and events stay in request order, and a panic waits for the group and
+re-raises the first panic in request order.
+
+`next` executes the original model call or exact validated tool call at most
+once; a second call does not run and returns `ErrHook`. The SDK classifies the
+outcome of `next` first, so a hook cannot reclassify an executor or model error:
+
+| Hook behavior | Recorded outcome |
+| --- | --- |
+| Calls `next`; `next` returns an error; hook returns `nil` | The `next` error is restored and classified as without the hook. `ctx.Err()` is joined when cancellation coincided. |
+| Calls `next`; `next` returns an error; hook returns another error | Classification uses the `next` error alone. The hook error is joined for diagnostics but cannot add `ErrDenied`, a `ToolError` or model failure sentinels the `next` error lacked. |
+| Calls `next`; both succeed | Success. Tool output comes from the hook for `Receipt.Output` and `MaxToolOutputBytes`; a modified model `Step` still passes duplicate, budget and blank validation. |
+| Calls `next`; `next` succeeds; hook returns an error | The effect may have happened. A tool call is `ToolUnconfirmed`, never denied, recoverable or confirmed. A model attempt is `ModelFailed` while preserving reported usage. When a tool hook's only error is the run context cancellation, the receipt stays confirmed and cancellation is still returned. |
+| Tool hook returns before `next` | `ErrDenied` records `ToolDenied`; `Recoverable(...)` records `ReceiptError`; `nil` joins `ErrHook` with `ErrDenied`; any other error records `ToolUnconfirmed`. `Execute` never runs. |
+| Model hook returns before `next` | No request was sent: the attempt is `ModelNotSent` with zero usage and no open attempt, and the hook error (or `ErrHook` if nil) is returned. A hosted session can resume without `ErrModelUnresolved`. |
+
+`Host.Before` remains the only authority, pause and correction guard. A hook
+`ErrPaused` is propagated as an error but is not a pause point. Hooks cannot
+change `Host.Project`, `Host.Handoffs` or `Host.Stream`, and `OnEvent` remains
+metadata-only. The root `agents` package stays standard-library only.
 
 ## Independent reads
 
@@ -402,6 +458,7 @@ request includes the previous calls and receipts once, in order.
 
 - [Parallel reads](parallel_test.go) and [loopback HTTP benchmark](examples/parallel/main_test.go)
 - [Run controls](control_test.go) and [batch protocol checks](providers/control_test.go)
+- [Lifecycle hooks and authority precedence](hooks_test.go)
 - [Execution loop](agent_test.go) and [file effects](approval_test.go)
 - [Chat Completions](providers/model_test.go) and [native protocol round trips](providers/protocol_test.go)
 - [Concurrent runs, cancellation and credential isolation](providers/guards_test.go)

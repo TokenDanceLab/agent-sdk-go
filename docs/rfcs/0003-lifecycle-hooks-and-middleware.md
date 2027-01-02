@@ -1,9 +1,9 @@
 # RFC-0003 · Lifecycle hooks and middleware
 
-- Status — Draft
+- Status — Implemented
 - Scope — `agents` and callers embedding `Controls` or `Host`
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [recoverable tool errors](0002-recoverable-tool-errors.md), [running controls](../../DESIGN.md)
-- Decision — pending review
+- Decision — Implemented as proposed (Shape B, runtime-only `Controls.Hooks`); contract tests live in `hooks_test.go`
 
 ## Problem
 

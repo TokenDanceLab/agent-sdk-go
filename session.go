@@ -131,15 +131,17 @@ func (s *Session) Resume(ctx context.Context, a Agent, c Controls) (Result, erro
 
 func (s *Session) run(ctx context.Context, a Agent, prompt string, c Controls, resume bool) (res Result, err error) {
 	if err = s.lock(); err != nil {
+		c.finishLockFailure(ctx, err)
 		return
 	}
 	defer s.writer.Unlock()
-	res, err = s.advance(ctx, a, prompt, c, resume)
-	c.finish(res, err)
+	var runID string
+	res, runID, err = s.advance(ctx, a, prompt, c, resume)
+	c.finishRun(ctx, runID, res, err)
 	return
 }
 
-func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Controls, resume bool) (res Result, err error) {
+func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Controls, resume bool) (res Result, runID string, err error) {
 	if err = a.defaults(); err != nil {
 		return
 	}
@@ -149,19 +151,20 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 	r := s.cursor.Run.clone()
 	if resume {
 		if r == nil {
-			return Result{}, ErrNoPending
+			return Result{}, "", ErrNoPending
 		}
+		runID = r.RunID
 		if r.OpenAttempt != "" {
-			return r.Result, ErrModelUnresolved
+			return r.Result, runID, ErrModelUnresolved
 		}
 		if r.Policy&c.Host.policy() != r.Policy {
-			return r.Result, ErrHostRequired
+			return r.Result, runID, ErrHostRequired
 		}
 		if r.InFlight > 0 || r.Result.Unconfirmed != nil {
-			return s.Pending().Result, ErrUnresolved
+			return s.Pending().Result, runID, ErrUnresolved
 		}
 		if r.Answer == "" && len(r.Result.Transfers) == 0 && s.window.MaxBytes > 0 && s.Context().Bytes() > s.window.MaxBytes {
-			return r.Result, ErrWindow
+			return r.Result, runID, ErrWindow
 		}
 		a.MaxSteps = min(a.MaxSteps, r.MaxSteps)
 		if r.Answer != "" {
@@ -169,19 +172,20 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 		}
 		a.MaxCalls = min(a.MaxCalls, r.MaxCalls)
 		if r.Answer == "" && r.Result.Steps >= a.MaxSteps {
-			return r.Result, ErrStepLimit
+			return r.Result, runID, ErrStepLimit
 		}
 		if len(r.Seen) > a.MaxCalls {
-			return r.Result, ErrCallLimit
+			return r.Result, runID, ErrCallLimit
 		}
 	} else {
 		if r != nil {
-			return Result{}, ErrPending
+			return Result{}, "", ErrPending
 		}
 		if err = s.fit(ctx); err != nil {
 			return
 		}
 		r = &checkpoint{Pending: Pending{RunID: rand.Text(), Prompt: prompt}}
+		runID = r.RunID
 	}
 	if resume && r.Policy == 0 && c.Host != nil {
 		switch {
@@ -191,15 +195,15 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 			// produced a receipt. Never manufacture an attempt ID.
 			firstCallKnown := r.Result.Steps == 1 && len(r.Result.Receipts) != 0
 			if r.Result.Steps > 0 && !firstCallKnown && r.Answer == "" && len(r.Waiting) == 0 {
-				return r.Result, ErrModelUnresolved
+				return r.Result, runID, ErrModelUnresolved
 			}
 		case r.latest().Status == ModelUnknown:
 			r.Policy = c.Host.policy()
 			r.OpenAttempt = r.latest().ID
 			if err := s.commit(s.cursor.Head, r, nil); err != nil {
-				return r.Result, err
+				return r.Result, runID, err
 			}
-			return r.Result, ErrModelUnresolved
+			return r.Result, runID, ErrModelUnresolved
 		}
 	}
 	r.Policy = c.Host.policy()
@@ -215,7 +219,10 @@ func (s *Session) advance(ctx context.Context, a Agent, prompt string, c Control
 			err = c.committed(res, r.RunID)
 		}
 	}
-	return
+	if !resume && !x.started {
+		runID = ""
+	}
+	return res, runID, err
 }
 
 // Unresolved returns the calls to check at their destinations, in order.

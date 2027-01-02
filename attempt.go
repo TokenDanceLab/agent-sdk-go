@@ -181,17 +181,65 @@ func (m *reporter) close() error {
 	return m.err
 }
 
-func (a Agent) invoke(ctx context.Context, x *execution, t Turn) (step Step, err error) {
+type modelOutcome struct {
+	step       Step
+	err        error
+	nextErr    error
+	refused    bool
+	hookFailed bool
+}
+
+func (a Agent) invoke(ctx context.Context, x *execution, t Turn) (out modelOutcome) {
 	m := &reporter{id: x.latest().ID, run: x}
 	defer func() {
 		if failure := m.close(); failure != nil {
 			x.observerFailed = true
-			if !errors.Is(err, failure) {
-				err = errors.Join(err, failure)
+			if out.err == nil {
+				out.err = failure
+			} else if !errors.Is(out.err, failure) {
+				out.err = errors.Join(out.err, failure)
 			}
 		}
 	}()
-	return a.Model(context.WithValue(ctx, attemptKey{}, m), t)
+	ctx = context.WithValue(ctx, attemptKey{}, m)
+	h := x.control.Hooks
+	if h == nil || h.AroundModel == nil {
+		out.step, out.err = a.Model(ctx, t)
+		if out.err != nil {
+			out.nextErr = out.err
+		}
+		return out
+	}
+	call := ModelCall{RunID: x.RunID, AttemptID: m.id, Step: x.latest().Step, Turn: t.snapshot()}
+	called := 0
+	var nextErr error
+	next := func(nctx context.Context) (Step, error) {
+		called++
+		if called > 1 {
+			return Step{}, ErrHook
+		}
+		step, err := a.Model(nctx, t)
+		nextErr = err
+		return step, err
+	}
+	step, hookErr := h.AroundModel(ctx, call, next)
+	switch {
+	case called == 0:
+		out.refused = true
+		if hookErr == nil {
+			hookErr = ErrHook
+		}
+		out.err = hookErr
+	case nextErr != nil:
+		out.nextErr = nextErr
+		out.err = joinHookErr(nextErr, hookErr)
+	case hookErr != nil:
+		out.hookFailed = true
+		out.err = hookErr
+	default:
+		out.step = step
+	}
+	return out
 }
 
 // A model name can be known before dispatch. Response metadata, partial
@@ -205,18 +253,44 @@ func (a Attempt) allowsNotSent() bool {
 }
 
 func (x *execution) failAttempt(err error) error {
+	return x.finishAttempt(err, err)
+}
+
+func (x *execution) finishAttempt(classify, err error) error {
 	attempt := x.latest()
 	attempt.Canceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 	switch {
 	case x.observerFailed:
 		// Observer errors do not prove anything about network delivery.
-	case errors.Is(err, ErrNotSent) && attempt.allowsNotSent():
+	case errors.Is(classify, ErrNotSent) && attempt.allowsNotSent():
 		attempt.Status = ModelNotSent
 		attempt.Report.Usage = &Usage{}
-	case errors.Is(err, ErrModelFailed):
+	case errors.Is(classify, ErrModelFailed):
 		attempt.Status = ModelFailed
 	}
 	if attempt.Status != ModelUnknown {
+		x.OpenAttempt = ""
+	}
+	if x.session != nil && x.session.broken {
+		return err
+	}
+	if saveErr := x.save(); saveErr != nil {
+		return errors.Join(err, saveErr)
+	}
+	if x.OpenAttempt != "" {
+		return errors.Join(ErrModelUnresolved, err)
+	}
+	return err
+}
+
+// failHookAttempt records that a model request succeeded but the hook failed.
+// The effect may have been charged, so the attempt is failed unless an observer
+// failure already made delivery ambiguous.
+func (x *execution) failHookAttempt(err error) error {
+	attempt := x.latest()
+	attempt.Canceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	if !x.observerFailed {
+		attempt.Status = ModelFailed
 		x.OpenAttempt = ""
 	}
 	if x.session != nil && x.session.broken {

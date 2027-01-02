@@ -163,7 +163,11 @@ func (a Agent) RunWith(ctx context.Context, prompt string, c Controls) (Result, 
 			err = c.committed(x.Result, x.RunID)
 		}
 	}
-	c.finish(x.Result, err)
+	runID := ""
+	if x.started {
+		runID = x.RunID
+	}
+	c.finishRun(ctx, runID, x.Result, err)
 	return x.Result, err
 }
 
@@ -188,6 +192,7 @@ type execution struct {
 	resuming       bool
 	observerFailed bool
 	projection     []Message
+	started        bool
 }
 
 func (x *execution) save() error {
@@ -265,6 +270,7 @@ func (a Agent) loop(ctx context.Context, x *execution) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		x.started = true
 		if bound != len(x.Result.Transfers) {
 			var err error
 			a, err = x.bind(ctx)
