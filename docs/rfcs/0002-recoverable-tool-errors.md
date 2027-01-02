@@ -1,27 +1,31 @@
 # RFC-0002 · Recoverable tool errors and output limits
 
-- Status — Draft
+- Status — Accepted
+- Decision — Accepted for implementation (use explicit `ReceiptStatus` + separated `ModelOutput`, default recoverable argument validation in `providers.Func`, cursor format 4)
 - Scope — `agents`, `providers` and the workspace tools
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [executor outcomes](../../DESIGN.md#authority-and-failure)
 
 ## Problem
 
-A read-only lookup might fail because the model guessed a file name. The
-executor knows the read had no effect and can offer a useful correction.
-Today `ErrDenied` stops the run and any other executor error leaves the
-operation unconfirmed. Reporting a successful lookup with an error string
-loses the distinction between data and failure.
+A read-only lookup might fail because the model guessed a file name or passed
+invalid JSON arguments. The executor knows the call had no effect and can offer
+a useful correction. Today `ErrDenied` stops the run and any other executor
+error leaves the operation unconfirmed. Reporting a successful lookup with an
+error string loses the distinction between data and failure.
 
 A large successful read can also crowd out the next decision. Truncating
 the only copy of a write receipt can make reconciliation impossible.
 
-## Proposed contract
+## Accepted contract
 
-These are proposed additions. The current [Go API](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go)
-retains the execution rules above.
+These additions are accepted for implementation. The published
+[Go API](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) retains the
+current rules until the implementation PRs merge and this RFC is marked
+`Implemented`.
 
 ```go
 // In package agents.
+
 type ToolError struct {
     Message string // Safe to show to the model.
     Cause   error  // For the caller, never serialized.
@@ -33,63 +37,103 @@ func (e *ToolError) Unwrap() error { return e.Cause }
 func Recoverable(message string, cause error) error {
     return &ToolError{Message: message, Cause: cause}
 }
+
+type ReceiptStatus string
+
+const (
+    ReceiptOK    ReceiptStatus = ""      // Zero value: confirmed success.
+    ReceiptError ReceiptStatus = "error" // Model-correctable tool error.
+)
+
+type Receipt struct {
+    Call        Call
+    Output      string        // Full authoritative output, or safe error message on ReceiptError.
+    Status      ReceiptStatus `json:",omitempty"`
+    ModelOutput string        `json:",omitempty"` // Set only when the model saw a bounded view.
+}
+
+// ModelView returns ModelOutput when bounded, otherwise Output.
+func (r Receipt) ModelView() string
 ```
 
-An executor could return `Recoverable("Choose a file from the listing", err)`
-for an authorized read that found no file. Only the executor knows whether
-the call had no effect and the message is safe to disclose. This keeps
-classification next to the operation. The model may choose a new call
-within the remaining budget. The SDK would never automatically retry it.
+An executor returns `Recoverable("Choose a file from the listing", err)` only
+when the call had no external effect and the message is safe to disclose. This
+keeps classification next to the operation. The model may choose a new call
+within the remaining budget; the SDK never automatically retries it.
 
-| Proposed addition | Meaning |
+| Addition | Meaning |
 | --- | --- |
-| `Agent.MaxToolOutputBytes int` | Maximum size of one result projected to the model. Zero leaves it unchanged. |
-| `Receipt.IsError bool` | A model-correctable failure. Only the safe message enters the receipt. |
-| `Receipt.Truncated bool` | The model received a shortened representation of the output. |
+| `Agent.MaxToolOutputBytes int` | Maximum UTF-8 byte length projected to the model for one tool result. Zero leaves it unchanged. |
+| `Receipt.Status` | Explicit outcome enum (`ReceiptOK` zero value or `ReceiptError`), avoiding contradictory boolean flags. |
+| `Receipt.ModelOutput` | Exact bounded representation sent to the model when `Output` exceeds `MaxToolOutputBytes`; empty when unbounded. |
+| `Receipt.ModelView()` | Returns `ModelOutput` if non-empty, otherwise `Output`. |
+| `ToolErrored` (`EventKind`) | Metadata-only event emitted when an executor returns a recoverable tool error, distinct from `ToolConfirmed` and `ToolDenied`. |
 
-Apply the limit at a UTF-8 boundary and include the marker in the byte
-budget. Preserve the original successful output for reconciliation. Keep
-native tool result pairs intact. Use `is_error` for Messages and an explicit
-error label for Chat Completions and Responses.
+### Truncation and provider encoding
+
+- Bound outputs at a valid UTF-8 rune boundary and include the truncation marker
+  inside `MaxToolOutputBytes`. When `MaxToolOutputBytes` is smaller than the
+  marker itself, clamp cleanly within the byte budget without splitting a UTF-8
+  rune or exceeding the limit.
+- Apply the same byte bound to a recoverable error's safe message when it
+  exceeds `MaxToolOutputBytes`. `Output` keeps the full safe message and
+  `ModelOutput` holds the bounded view; `Cause` never enters either field.
+- Keep `Output` intact for host reconciliation even when `ModelOutput` is set.
+- Keep native tool result pairs intact across protocols. Providers send
+  `receipt.ModelView()` as the tool output: Anthropic Messages sets
+  `is_error: true` when `Status == ReceiptError`, and Chat Completions and
+  Responses wrap error receipts with an explicit error prefix.
+- In `providers.Func`, JSON parsing, schema validation and unknown-member
+  failures return `agents.Recoverable` by default before invoking the handler.
+  Unknown tool names in `providers.Bind` and canceled contexts remain
+  `agents.ErrDenied`.
+
+### Handoffs and parallel reads
+
+- A recoverable error from a handoff tool never transfers control: the SDK
+  clears the pending transfer intent, records the `ReceiptError` receipt on the
+  sender, emits `ToolErrored`, and skips remaining calls in the batch
+  (`ToolSkipped`) so the sender's model sees the failure immediately.
+- In a parallel independent read group, results stay in request order. A
+  recoverable error on one read records a `ReceiptError` receipt, preserves
+  successful sibling receipts, emits per-call events (`ToolConfirmed` /
+  `ToolErrored`) in order, and allows the run to continue unless a sibling
+  returned a hard stop (`ErrDenied`, `ErrPaused`, cancellation or an
+  unconfirmed error).
 
 ## Compatibility and authority
 
 - A refusal, a pause, cancellation or an uncertain effect must never become
-  permission to try again. Preserve hard stops even for wrapped errors
-  (including `Recoverable(..., ErrDenied)`, `ErrPaused`, or a canceled context).
-  A failed handoff must never transfer control.
-- Charge the original step, call and ID. Preserve ordering in a group of
-  independent reads. Keep the underlying cause out of journals, events,
-  model requests and reports.
-- Keep full write outputs available for reconciliation even when the model
-  receives a truncated view, and define deterministic behavior when a
-  recoverable error message itself exceeds `MaxToolOutputBytes`.
-- Preserve the distinction between failure and success after reopening without
-  breaking older cursor fixtures in [testdata](../../testdata/). Omitting zero
-  values alone cannot prevent an older reader from treating an error as a
-  success. Review the cursor version and unkeyed Go literals before accepting
-  new fields.
+  permission to try again. Hard stops take precedence even when wrapped inside
+  `ToolError` (including `Recoverable(..., ErrDenied)`, `ErrPaused`, or a
+  canceled context).
+- Charge the original step, call and call ID. Keep `ToolError.Cause` out of
+  `Output`, `ModelOutput`, journals, events, model requests and reports.
+- **Journal cursor format 4**: persist cursor `Version: 4` (sticky upgrade,
+  matching the v3 handoff pattern) whenever a session writes a receipt with
+  `Status != ReceiptOK` or `ModelOutput != ""`. Older v1–v3 readers reject
+  format 4 with `ErrSessionData` instead of treating an error receipt as a
+  confirmed success. Readers continue accepting formats 1 through 4 and all
+  older fixtures in [testdata](../../testdata/).
+- On resume, previously persisted receipts replay their recorded `ModelOutput`
+  (or `Output`) unchanged; a changed `MaxToolOutputBytes` applies only to tool
+  calls executed after resume.
 
 ## Verification
 
-Use a scripted model to correct an authorized lookup, exhaust the call
-budget and encounter a denied write. Check mixed parallel reads, failed
-transfers, a canceled call and wrapped hard-stop errors (`Recoverable` wrapping
-`ErrDenied`, `ErrPaused` or `context.Canceled`, ensuring removing precedence
-causes the test to fail). Exercise multibyte text and output limits smaller
-than the marker. Inspect local HTTP requests for all three protocols with
-streaming on and off. Reopen a journal and confirm the same bounded view, the
-original write receipt and a single external effect.
-
-## Open questions
-
-- Should `Receipt` separate the model-facing bounded view from the full output
-  used for reconciliation, and should outcome state (`ok` / `error` /
-  `truncated`) use an explicit enum or separate fields so invalid boolean
-  combinations are impossible?
-- Should typed argument validation become recoverable by default or require
-  explicit opt-in? How should providers represent very small byte budgets?
-- Should a recoverable handoff error skip the rest of its batch? How should
-  a partially processed group appear to existing event consumers?
-- What format prevents accidental downgrade, and how should a resumed run
-  handle a changed output limit?
+- Scripted-model tests covering: recoverable lookup correction, budget
+  exhaustion, denied write remaining hard-stopped, default recoverable argument
+  validation in `providers.Func` (while unknown tool name and canceled context
+  stay `ErrDenied`), mixed parallel reads, failed handoff skipping trailing
+  calls without transferring control, and `ToolErrored` event ordering.
+- Reverse-verified precedence tests for `Recoverable` wrapping `ErrDenied`,
+  `ErrPaused` and `context.Canceled` (confirming removing precedence fails the
+  test).
+- Multibyte UTF-8 truncation tests, budgets smaller than the marker, oversized
+  recoverable error messages, and full write `Output` preservation alongside
+  bounded `ModelOutput`.
+- Loopback HTTP fixture tests across Chat Completions, Responses and Messages
+  with streaming on and off.
+- Journal persistence and reopen tests confirming cursor format 4 upgrade,
+  v1–v3 backward compatibility, identical `ModelView()` on resume under a
+  changed `MaxToolOutputBytes`, and single external effect on write recovery.

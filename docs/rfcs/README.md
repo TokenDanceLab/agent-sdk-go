@@ -14,7 +14,7 @@ to check which changes are available in a published module.
 | RFC | Status | Question |
 | --- | --- | --- |
 | [0001](0001-harness-architecture-and-config.md) | Draft | Which settings belong to the model, agent, session and host? |
-| [0002](0002-recoverable-tool-errors.md) | Draft | Which tool failures can the model correct, and how should output limits work? |
+| [0002](0002-recoverable-tool-errors.md) | Accepted | Which tool failures can the model correct, and how should output limits work? |
 
 ## Propose a change
 
