@@ -3,7 +3,7 @@
 - Status — Draft
 - Scope — `providers` and callers that build `providers.Config`
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [lifecycle hooks](0003-lifecycle-hooks-and-middleware.md), [protocol adapters](../../DESIGN.md#protocol-adapters)
-- Discussion — the pull request that introduces this draft
+- Discussion — [PR #11](https://github.com/TokenDanceLab/agent-sdk-go/pull/11)
 - Decision — pending review
 
 ## Problem
