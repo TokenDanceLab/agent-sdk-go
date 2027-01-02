@@ -17,6 +17,7 @@ to check which changes are available in a published module.
 | [0002](0002-recoverable-tool-errors.md) | Implemented | Which tool failures can the model correct, and how should output limits work? |
 | [0003](0003-lifecycle-hooks-and-middleware.md) | Implemented | Where should runtime-only tracing, metering, redaction and interception hooks attach? |
 | [0004](0004-context-budget-cache-and-subtasks.md) | Draft | How should a full request be budgeted, a cache prefix kept stable and an isolated subtask share its parent budget? |
+| [0005](0005-reasoning-effort.md) | Accepted | How should a host set reasoning effort across model protocols? |
 
 ## Propose a change
 
