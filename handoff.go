@@ -27,13 +27,50 @@ type Handoff struct {
 
 // Transfer records a confirmed handoff. AfterReceipts and AfterInputs mark
 // where the recipient's view starts in the full run audit. The transfer
-// receipt itself belongs to the sender. Use the last transfer even when
-// a run returns an error or the recipient has no receipts yet.
+// receipt itself belongs to the sender. Use [Result.CurrentView] or the last
+// transfer even when a run returns an error or the recipient has no receipts yet.
 type Transfer struct {
 	Handoff
 	CallID                           string
 	Step, AfterReceipts, AfterInputs int
 	Skipped                          []string
+}
+
+// AgentView is the current agent's view of a [Result], starting after the last
+// confirmed [Transfer] (or at the start of the run when no transfer occurred).
+// Returned slices are independent copies, and each Input.AfterReceipts is
+// indexed relative to Receipts in this view, matching [Turn].
+type AgentView struct {
+	Target   string
+	Prompt   string
+	Receipts []Receipt
+	Inputs   []Input
+}
+
+// CurrentView returns an independent view of the current agent's receipts and
+// locally indexed inputs without mutating Result. It works for completed,
+// errored, and canceled runs. When no transfer occurred, Target and Prompt are
+// empty and the view spans the full Result.
+func (r Result) CurrentView() AgentView {
+	tr := r.lastTransfer()
+	if tr == nil {
+		return AgentView{
+			Receipts: slices.Clone(r.Receipts),
+			Inputs:   slices.Clone(r.Inputs),
+		}
+	}
+	afterReceipts := min(max(tr.AfterReceipts, 0), len(r.Receipts))
+	afterInputs := min(max(tr.AfterInputs, 0), len(r.Inputs))
+	inputs := slices.Clone(r.Inputs[afterInputs:])
+	for i := range inputs {
+		inputs[i].AfterReceipts = max(0, inputs[i].AfterReceipts-afterReceipts)
+	}
+	return AgentView{
+		Target:   tr.Target,
+		Prompt:   tr.Prompt,
+		Receipts: slices.Clone(r.Receipts[afterReceipts:]),
+		Inputs:   inputs,
+	}
 }
 
 // ErrTargetUnavailable leaves the transfer intact for a later rebind.

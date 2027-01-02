@@ -124,7 +124,8 @@ func (r Receipt) ModelView() string {
 // and when only a post-commit notification failed (ErrAfterCommit).
 // Reconcile Unconfirmed and AdditionalUnconfirmed before retrying.
 // Inputs and Receipts cover the entire run, including earlier agents.
-// Use the last [Transfer] to locate the current agent's records.
+// Use [Result.CurrentView] or the last [Transfer] to inspect the current
+// agent's records.
 type Result struct {
 	// Transfers records each confirmed change of control in execution order.
 	Transfers []Transfer `json:",omitempty"`

@@ -131,6 +131,71 @@ func TestTransferStopsBatchAndCutsContext(t *testing.T) {
 	}
 }
 
+func TestResultCurrentView(t *testing.T) {
+	// Without transfers, CurrentView returns independent copies spanning the full Result.
+	plain := agents.Result{
+		Receipts: []agents.Receipt{{Call: agents.Call{ID: "1", Name: "read"}, Output: "v1"}},
+		Inputs:   []agents.Input{{Text: "steer", AfterReceipts: 1}},
+	}
+	v0 := plain.CurrentView()
+	if v0.Target != "" || v0.Prompt != "" || len(v0.Receipts) != 1 || len(v0.Inputs) != 1 || v0.Inputs[0].AfterReceipts != 1 {
+		t.Fatalf("unexpected plain view: %+v", v0)
+	}
+	v0.Receipts[0].Output = "mutated"
+	v0.Inputs[0].Text = "mutated"
+	if plain.Receipts[0].Output != "v1" || plain.Inputs[0].Text != "steer" {
+		t.Fatalf("CurrentView aliased Result slices: %+v", plain)
+	}
+
+	// After repeated handoffs, CurrentView starts at the last transfer with relative offsets.
+	chained := agents.Result{
+		Transfers: []agents.Transfer{
+			{Handoff: agents.Handoff{Target: "first", Prompt: "p1"}, AfterReceipts: 1, AfterInputs: 1},
+			{Handoff: agents.Handoff{Target: "second", Prompt: "p2"}, AfterReceipts: 3, AfterInputs: 2},
+		},
+		Receipts: []agents.Receipt{
+			{Call: agents.Call{ID: "t1", Name: "transfer"}},
+			{Call: agents.Call{ID: "r1", Name: "read"}},
+			{Call: agents.Call{ID: "t2", Name: "transfer"}},
+			{Call: agents.Call{ID: "r2", Name: "read"}, Output: "final-read"},
+		},
+		Inputs: []agents.Input{
+			{Text: "early", AfterReceipts: 0},
+			{Text: "mid", AfterReceipts: 2},
+			{Text: "late", AfterReceipts: 4},
+		},
+	}
+	v1 := chained.CurrentView()
+	if v1.Target != "second" || v1.Prompt != "p2" || len(v1.Receipts) != 1 || v1.Receipts[0].Output != "final-read" ||
+		len(v1.Inputs) != 1 || v1.Inputs[0].Text != "late" || v1.Inputs[0].AfterReceipts != 1 {
+		t.Fatalf("unexpected chained view: %+v", v1)
+	}
+	// Original Result audit stays untouched.
+	if chained.Inputs[2].AfterReceipts != 4 {
+		t.Fatalf("Result.Inputs mutated: %+v", chained.Inputs)
+	}
+
+	// Canceled recipient before its first receipt: zero receipts, relative offset 0.
+	canceled := agents.Result{
+		Transfers: []agents.Transfer{{Handoff: agents.Handoff{Target: "reviewer", Prompt: "check"}, AfterReceipts: 1, AfterInputs: 0}},
+		Receipts:  []agents.Receipt{{Call: agents.Call{ID: "t1", Name: "transfer"}}},
+		Inputs:    []agents.Input{{Text: "follow-up", AfterAnswer: "ready", AfterReceipts: 1}},
+	}
+	v2 := canceled.CurrentView()
+	if v2.Target != "reviewer" || len(v2.Receipts) != 0 || len(v2.Inputs) != 1 || v2.Inputs[0].AfterReceipts != 0 {
+		t.Fatalf("unexpected canceled view: %+v", v2)
+	}
+
+	// Out-of-bounds synthetic offsets clamp safely without panicking.
+	malformed := agents.Result{
+		Transfers: []agents.Transfer{{Handoff: agents.Handoff{Target: "x", Prompt: "p"}, AfterReceipts: 99, AfterInputs: 99}},
+	}
+	v3 := malformed.CurrentView()
+	if v3.Target != "x" || len(v3.Receipts) != 0 || len(v3.Inputs) != 0 {
+		t.Fatalf("unexpected clamped view: %+v", v3)
+	}
+}
+
 func TestTransferSharesBudgetAndCallIDs(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

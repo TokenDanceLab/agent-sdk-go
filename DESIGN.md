@@ -254,15 +254,14 @@ Choose the agent for each new turn explicitly.
 Each `Turn.Inputs` entry counts preceding receipts within `Turn.Receipts`.
 `Result.Inputs` uses offsets into the full `Result.Receipts`, including the
 transfer itself. This distinction also applies on cancellation and error.
-With no transfers the views coincide. Otherwise, take the last transfer
-`t` and use `r.Receipts[t.AfterReceipts:]` and `r.Inputs[t.AfterInputs:]`.
-For each of those inputs subtract `t.AfterReceipts` from its `AfterReceipts`
-before indexing the shorter slice. Preserve the original audit values.
+Call `r.CurrentView()` to get an independent `AgentView` containing the
+current agent's `Target`, `Prompt`, `Receipts`, and locally indexed `Inputs`
+without mutating the full audit on `Result`.
 
 In the [runnable example](example_test.go) a reviewer receives a follow-up
-and its first tool is canceled. The result has one transfer receipt while
-the reviewer has zero receipts. Run `go test -run '^ExampleResult$' -v .`
-from the repository root.
+and its first tool is canceled. The full result has one transfer receipt while
+`r.CurrentView()` has zero receipts and a local offset of zero. Run
+`go test -run '^ExampleResult$' -v .` from the repository root.
 
 ## Protocol adapters
 
