@@ -1,6 +1,6 @@
 # TokenDance Agent SDK for Go
 
-> Embed a bounded tool loop in Go or connect an editor over ACP. The root agents package uses only the Go standard library.
+> L0 Go SDK for embedding a bounded, recoverable agent loop in services, CLIs and coding agents. The root `agents` package uses only the Go standard library.
 
 ## Use the SDK
 
@@ -9,7 +9,30 @@
 - [agents](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) runs models and tools, tracks receipts and resumes sessions.
 - [providers](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/providers) binds typed functions and implements three model protocols.
 - [sessionfile](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go/sessionfile) opens an exclusive local journal.
-- [tdagent](cmd/tdagent/README.md) covers ACP startup, saved conversations and approval for Go file creation.
+- [tdagent](cmd/tdagent/README.md) is the frozen reference ACP harness kept here for compatibility until TokenDance Code ships its first formal release.
+
+## Ecosystem
+
+- [TokenDance Code](https://github.com/TokenDanceLab/tokendance-code) is the L1 first-party standalone Coding CLI and ACP harness (`tokendance`) built on this SDK.
+- [AgentHub](https://github.com/TokenDanceLab/agenthub) is the L2 open-source multi-agent workbench that drives `tokendance acp` alongside Claude Code, Codex, DeepSeek, Antigravity and Pi.
+
+## Extension seams (L0)
+
+- **Model / Provider** — `providers` connects typed Go functions to OpenAI Responses, Chat Completions and Anthropic Messages; supply a custom model through `providers.Bind` or `providers.New`. See [hosted model decisions](DESIGN.md#hosted-model-decisions) and [protocol adapters](DESIGN.md#protocol-adapters).
+- **Tool** — typed Go functions via `providers.Func`, custom schema and executor via `providers.New`, and recoverable tool errors per [RFC-0002](docs/rfcs/0002-recoverable-tool-errors.md). See [from Go function to tool](DESIGN.md#from-go-function-to-tool).
+- **Store / Journal** — `sessionfile` keeps a local journal behind `SessionStore`; implement `SessionStore` for an application database. See [durable execution](DESIGN.md#durable-execution).
+- **Policy / Approval** — the host authorizes tools, binds approval to the exact operation and deduplicates with `agents.OperationID`. See [authority and failure](DESIGN.md#authority-and-failure).
+- **Hook / Middleware** — runtime-only tracing, metering, redaction and interception hooks around model and tool calls; proposed in [RFC-0003](docs/rfcs/0003-lifecycle-hooks-and-middleware.md) (Draft).
+- **Context / Compaction** — `Session.SetWindow` and a summarizer bound retained turns; checkout restores earlier views. Full request budgeting, stable cache prefixes and isolated subtasks are proposed in [RFC-0004](docs/rfcs/0004-context-budget-cache-and-subtasks.md) (Draft). See [session tree and context](DESIGN.md#session-tree-and-context).
+
+## RFCs
+
+Status matches the [RFC index](docs/rfcs/README.md).
+
+- [RFC-0001](docs/rfcs/0001-harness-architecture-and-config.md) — Draft — settings ownership across model, agent, session and host.
+- [RFC-0002](docs/rfcs/0002-recoverable-tool-errors.md) — Implemented — recoverable tool errors and bounded model output.
+- [RFC-0003](docs/rfcs/0003-lifecycle-hooks-and-middleware.md) — Draft — lifecycle hooks and middleware.
+- [RFC-0004](docs/rfcs/0004-context-budget-cache-and-subtasks.md) — Draft — context budget, stable cache prefixes and isolated subtasks.
 
 ## Run examples without a model account
 

@@ -1,10 +1,18 @@
 # TokenDance Agent SDK for Go
 
-[English](README.md) · [快速上手](docs/quickstart.zh-CN.md) · [Go API 参考](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) · [编辑器接入](cmd/tdagent/README.md) · [发行说明](https://github.com/TokenDanceLab/agent-sdk-go/releases)
+[English](README.md) · [快速上手](docs/quickstart.zh-CN.md) · [Go API 参考](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) · [设计说明](DESIGN.md) · [RFC](docs/rfcs/README.md) · [贡献指南](CONTRIBUTING.md) · [发行说明](https://github.com/TokenDanceLab/agent-sdk-go/releases)
 
-用 Go 构建能在中断后继续工作的智能体。你可以在执行途中调整方向，也可以把任务转交给其他智能体。后端服务和命令行工具可以直接嵌入 SDK。支持 [ACP](https://agentclientprotocol.com/) 的编辑器可以启动 [`tdagent`](cmd/tdagent/README.md)，使用同一套执行逻辑。
+用 Go 构建能在中断后继续工作的智能体。你可以在执行途中调整方向，也可以把任务转交给其他智能体。后端服务和命令行工具可以直接嵌入 SDK，也可以使用基于本 SDK 构建的独立编码 CLI 与 [ACP](https://agentclientprotocol.com/) 服务端 [TokenDance Code](https://github.com/TokenDanceLab/tokendance-code)。
 
 我们希望，即使一项工作持续几天、跨越多个应用，你也能随时接手。打开任务，就能看清最初的要求、哪些操作已经生效，以及接下来还有哪些决定需要你做。
+
+## 分层定位
+
+| 层级 | 项目 | 定位 |
+| --- | --- | --- |
+| L0 | TokenDance Agent SDK（本仓库） | 可嵌入 Go 服务、CLI 与编码智能体的有界、可恢复执行循环 SDK。 |
+| L1 | [TokenDance Code](https://github.com/TokenDanceLab/tokendance-code) | 官方第一方独立 Coding CLI 与 ACP 服务端（命令 `tokendance`），基于本 SDK 构建。 |
+| L2 | [AgentHub](https://github.com/TokenDanceLab/agenthub) | 开源多 Agent 编排工作台，通过 `tokendance acp` 接入第一方编码引擎，并与 Claude Code、Codex、DeepSeek、Antigravity、Pi 并列协作。 |
 
 ## 试一次中断恢复
 
@@ -33,6 +41,10 @@ go get github.com/TokenDanceLab/agent-sdk-go
 [终端演示](docs/quickstart.zh-CN.md#在终端里读代码)展示了智能体如何在示例项目中找到函数、阅读源码并检查格式。
 
 ## 在编辑器中使用
+
+推荐使用基于本 SDK 构建的官方第一方独立 CLI 与 ACP 服务端 [TokenDance Code](https://github.com/TokenDanceLab/tokendance-code)（`tokendance acp`）。
+
+轻量参考实现 [`cmd/tdagent`](cmd/tdagent/README.md) 在本仓保持冻结，以兼容现有接入，直至 TokenDance Code 发布首个正式版本：
 
 ```sh
 go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@latest
