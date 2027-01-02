@@ -415,6 +415,18 @@ opaque provider reasoning do not enter the restored request.
 See the [process interruption tests](sessionfile/file_test.go) and
 [recovery example](examples/recovery/main.go).
 
+## Stateless replay
+
+`Agent.RunWith` without a session keeps no state beyond values supplied
+through `Model`, `Execute`, `Host` and `Controls`; fresh runs with the same
+script match, and interleaved scripts do not leak into each other. Replaying
+the same `Step` and execution results reproduces `Host.Before` actions,
+receipt order, terminal outcome and error classification, including
+request-ordered parallel reads. A replayed `Recoverable` error stays a
+`ReceiptError` with the same `ModelView()` and never enters
+`Result.Unconfirmed`. Attempt IDs keep the `<RunID>:model:<step>` form with a
+stable `:model:<step>` suffix across re-entry. See [replay_test.go](replay_test.go).
+
 ## Tools and terminal sessions
 
 Like [Pi's tool selection](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/coding-agent/src/core/agent-session.ts#L1678-L1700),

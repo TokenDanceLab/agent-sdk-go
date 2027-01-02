@@ -5,6 +5,7 @@
 - Tests — [toolerror_test.go](../../toolerror_test.go), [providers/toolerror_test.go](../../providers/toolerror_test.go)
 - Scope — `agents`, `providers` and the workspace tools
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [executor outcomes](../../DESIGN.md#authority-and-failure)
+- Stateless replay — The same `ModelView()` replay guarantee covers host-ledger-driven stateless runs; see [stateless replay](../../DESIGN.md#stateless-replay).
 
 ## Problem
 
