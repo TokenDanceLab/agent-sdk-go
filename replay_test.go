@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
@@ -560,7 +561,15 @@ func (c *replayCollector) execute(ctx context.Context, call agents.Call) (string
 
 	if gate, gated := c.gates[call.ID]; gated {
 		if gate.prev != nil {
-			<-gate.prev
+			// A gate opens within microseconds. Bound the wait so a loop that
+			// no longer runs the group concurrently fails instead of hanging.
+			select {
+			case <-gate.prev:
+			case <-time.After(5 * time.Second):
+				c.mu.Lock()
+				c.violateLocked("gate before call %s never opened: the loop no longer runs this group concurrently", call.ID)
+				c.mu.Unlock()
+			}
 		}
 		c.mu.Lock()
 		c.finishedOrder = append(c.finishedOrder, call.ID)
