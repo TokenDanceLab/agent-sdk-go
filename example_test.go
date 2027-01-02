@@ -120,14 +120,13 @@ func ExampleResult() {
 	if !errors.Is(err, context.Canceled) || len(r.Transfers) == 0 {
 		panic("expected cancellation after handoff")
 	}
-	last := r.Transfers[len(r.Transfers)-1]
-	visible := r.Receipts[last.AfterReceipts:]
-	inputs := r.Inputs[last.AfterInputs:]
-	fmt.Println("Receipts before follow-up in Result:", inputs[0].AfterReceipts)
-	local := inputs[0].AfterReceipts - last.AfterReceipts
-	fmt.Println("Reviewer receipts since follow-up:", len(visible[local:]))
+	view := r.CurrentView()
+	fmt.Println("Receipts before follow-up in Result:", r.Inputs[0].AfterReceipts)
+	fmt.Println("Receipts before follow-up in View:", view.Inputs[0].AfterReceipts)
+	fmt.Println("Reviewer receipts since follow-up:", len(view.Receipts[view.Inputs[0].AfterReceipts:]))
 	// Output:
 	// Receipts before follow-up in Turn: 0
 	// Receipts before follow-up in Result: 1
+	// Receipts before follow-up in View: 0
 	// Reviewer receipts since follow-up: 0
 }

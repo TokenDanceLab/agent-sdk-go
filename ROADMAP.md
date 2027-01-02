@@ -8,9 +8,6 @@ See [DESIGN.md](DESIGN.md) for current runtime behavior and
 
 ## Execution and recovery
 
-- Make a recipient's view of inputs and receipts easy to inspect after a
-  handoff, including on cancellation. Keep the original audit intact.
-  [RFC-0001](docs/rfcs/0001-harness-architecture-and-config.md)
 - Budget the entire model request, including instructions, tool definitions,
   history, current results and attachments. Explore stable cache prefixes and
   temporary media that can stay out of journals.
