@@ -16,7 +16,8 @@ type Hooks struct {
 
 	// AroundTool wraps one authorized tool execution after the BeforeTools
 	// guard, corrections and any handoff planning. next executes the exact
-	// validated call at most once.
+	// validated call at most once with the run context or a context derived
+	// from it.
 	AroundTool func(ctx context.Context, call ToolCall, next func(context.Context) (string, error)) (string, error)
 
 	// OnRunFinish runs once on every normal return of RunWith, Run or Resume,

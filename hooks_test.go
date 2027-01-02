@@ -590,7 +590,7 @@ func TestHookCancellation(t *testing.T) {
 			output: "redacted",
 		},
 		{
-			name: "confirmed write wrapped ctx keeps hook output",
+			name: "confirmed write wrapped ctx keeps next output",
 			hook: func(ctx context.Context, next func(context.Context) (string, error)) (string, error) {
 				_, _ = next(ctx)
 				return "", fmt.Errorf("stopping: %w", ctx.Err())
@@ -1308,6 +1308,47 @@ func TestHookCallMetadata(t *testing.T) {
 		}}})
 		if err != nil || tc.OperationID != "" || ctxOp != "" || tc.RunID == "" || tc.Step != 1 || tc.Call.ID != "a" {
 			t.Fatalf("call=%+v ctxOp=%q err=%v", tc, ctxOp, err)
+		}
+	})
+
+	t.Run("foreign next context keeps ids", func(t *testing.T) {
+		var s agents.Session
+		var modelCall agents.ModelCall
+		var toolCall agents.ToolCall
+		var hookAttempt, modelAttempt, hookOp, execOp string
+		a := agents.Agent{
+			Model: func(ctx context.Context, turn agents.Turn) (agents.Step, error) {
+				modelAttempt = agents.AttemptID(ctx)
+				if len(turn.Receipts) == 0 {
+					return agents.Step{Calls: []agents.Call{{ID: "a", Name: "reserve"}}}, nil
+				}
+				return agents.Step{Text: "done"}, nil
+			},
+			Execute: func(ctx context.Context, _ agents.Call) (string, error) {
+				execOp = agents.OperationID(ctx)
+				return "ok", nil
+			},
+		}
+		_, err := s.RunWith(t.Context(), a, "x", agents.Controls{Hooks: &agents.Hooks{
+			AroundModel: func(ctx context.Context, call agents.ModelCall, next func(context.Context) (agents.Step, error)) (agents.Step, error) {
+				modelCall = call
+				hookAttempt = agents.AttemptID(ctx)
+				return next(context.Background())
+			},
+			AroundTool: func(ctx context.Context, call agents.ToolCall, next func(context.Context) (string, error)) (string, error) {
+				toolCall = call
+				hookOp = agents.OperationID(ctx)
+				return next(context.Background())
+			},
+		}})
+		if err != nil {
+			t.Fatalf("err=%v", err)
+		}
+		if modelCall.AttemptID == "" || hookAttempt != modelCall.AttemptID || modelAttempt != modelCall.AttemptID {
+			t.Fatalf("attempt id: call=%q hook=%q model=%q", modelCall.AttemptID, hookAttempt, modelAttempt)
+		}
+		if toolCall.OperationID == "" || hookOp != toolCall.OperationID || execOp != toolCall.OperationID {
+			t.Fatalf("operation id: call=%q hook=%q exec=%q", toolCall.OperationID, hookOp, execOp)
 		}
 	})
 }

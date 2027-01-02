@@ -142,6 +142,11 @@ func (a Agent) execute(ctx context.Context, x *execution, c Call) (out outcome) 
 		if called > 1 {
 			return "", ErrHook
 		}
+		if opID != "" {
+			// OperationID(ctx) stays identical in the hook and in Execute even
+			// when the hook passes a context that does not derive from the run.
+			nctx = context.WithValue(nctx, operationKey{}, opID)
+		}
 		output, err := a.Execute(nctx, c)
 		firstOut, firstErr = output, err
 		return output, err

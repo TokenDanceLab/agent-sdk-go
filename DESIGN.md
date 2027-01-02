@@ -131,7 +131,8 @@ safe for concurrent use. Three callbacks cover the loop boundaries:
   `ToolRequested`, the `BeforeTools` guard, corrections, handoff planning and
   the in-flight save. `ToolCall` carries `RunID`, `OperationID` (the same value
   as `OperationID(ctx)`, empty outside a session), `Step` and the exact `Call`.
-  `ctx` carries the operation key.
+  `ctx` carries the operation key, and `next` keeps `OperationID(ctx)`
+  identical inside `Execute`.
 - `OnRunFinish(ctx, RunSummary)` runs once on every normal return of `RunWith`,
   `Run` or `Resume`, including error and cancellation returns, after the final
   result and any turn commit or `Committed` stream, and before `RunFinished`.
@@ -153,7 +154,10 @@ receipts and events stay in request order, and a panic waits for the group and
 re-raises the first panic in request order.
 
 `next` executes the original model call or exact validated tool call at most
-once; a second call does not run and returns `ErrHook`. The SDK classifies the
+once; a second call does not run and returns `ErrHook`. Pass the run context
+or a context derived from it: the SDK rebinds the attempt reporter and the
+operation key inside `next`, so the IDs inside `Model` and `Execute` always
+match the hook's call. The SDK classifies the
 outcome of `next` first, so a hook cannot reclassify an executor or model error:
 
 | Hook behavior | Recorded outcome |
@@ -161,7 +165,7 @@ outcome of `next` first, so a hook cannot reclassify an executor or model error:
 | Calls `next`; `next` returns an error; hook returns `nil` | The `next` error is restored and classified as without the hook. `ctx.Err()` is joined when cancellation coincided. |
 | Calls `next`; `next` returns an error; hook returns another error | Classification uses the `next` error alone. The hook error is joined for diagnostics but cannot add `ErrDenied`, a `ToolError` or model failure sentinels the `next` error lacked. |
 | Calls `next`; both succeed | Success. Tool output comes from the hook for `Receipt.Output` and `MaxToolOutputBytes`; a modified model `Step` still passes duplicate, budget and blank validation. |
-| Calls `next`; `next` succeeds; hook returns an error | The effect may have happened. A tool call is `ToolUnconfirmed`, never denied, recoverable or confirmed. A model attempt is `ModelFailed` while preserving reported usage. When a tool hook's only error is the run context cancellation, the receipt stays confirmed and cancellation is still returned. |
+| Calls `next`; `next` succeeds; hook returns an error | The effect may have happened. A tool call is `ToolUnconfirmed`, never denied, recoverable or confirmed. A model attempt is `ModelFailed` while preserving reported usage. When a tool hook's only error is the run context cancellation, the receipt stays confirmed (its output is the hook's, or the executor's when the hook returned none) and cancellation is still returned. |
 | Tool hook returns before `next` | `ErrDenied` records `ToolDenied`; `Recoverable(...)` records `ReceiptError`; `nil` joins `ErrHook` with `ErrDenied`; any other error records `ToolUnconfirmed`. `Execute` never runs. |
 | Model hook returns before `next` | No request was sent: the attempt is `ModelNotSent` with zero usage and no open attempt, and the hook error (or `ErrHook` if nil) is returned. A hosted session can resume without `ErrModelUnresolved`. |
 
@@ -169,6 +173,11 @@ outcome of `next` first, so a hook cannot reclassify an executor or model error:
 `ErrPaused` is propagated as an error but is not a pause point. Hooks cannot
 change `Host.Project`, `Host.Handoffs` or `Host.Stream`, and `OnEvent` remains
 metadata-only. The root `agents` package stays standard-library only.
+
+A host that wraps a durable ledger around `Execute` records the executor's
+output before `AroundTool` returns, so a hook transformation is post-ledger:
+hooks cannot redact before such a ledger write. Redact inside the executor or
+at the ledger boundary.
 
 ## Independent reads
 

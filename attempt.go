@@ -218,7 +218,9 @@ func (a Agent) invoke(ctx context.Context, x *execution, t Turn) (out modelOutco
 		if called > 1 {
 			return Step{}, ErrHook
 		}
-		step, err := a.Model(nctx, t)
+		// AttemptID and the reporter stay bound to this attempt even when the
+		// hook passes a context that does not derive from the run context.
+		step, err := a.Model(context.WithValue(nctx, attemptKey{}, m), t)
 		nextErr = err
 		return step, err
 	}
