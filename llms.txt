@@ -22,7 +22,7 @@
 - **Tool** — typed Go functions via `providers.Func`, custom schema and executor via `providers.New`, and recoverable tool errors per [RFC-0002](docs/rfcs/0002-recoverable-tool-errors.md). See [from Go function to tool](DESIGN.md#from-go-function-to-tool).
 - **Store / Journal** — `sessionfile` keeps a local journal behind `SessionStore`; implement `SessionStore` for an application database. See [durable execution](DESIGN.md#durable-execution).
 - **Policy / Approval** — the host authorizes tools, binds approval to the exact operation and deduplicates with `agents.OperationID`. See [authority and failure](DESIGN.md#authority-and-failure).
-- **Hook / Middleware** — runtime-only tracing, metering, redaction and interception hooks around model and tool calls; proposed in [RFC-0003](docs/rfcs/0003-lifecycle-hooks-and-middleware.md) (Draft).
+- **Hook / Middleware** — runtime-only `Controls.Hooks` callbacks wrap model attempts and tool executions, and observe run completion for tracing, metering, redaction and interception. See [lifecycle hooks](DESIGN.md#lifecycle-hooks) and [RFC-0003](docs/rfcs/0003-lifecycle-hooks-and-middleware.md).
 - **Context / Compaction** — `Session.SetWindow` and a summarizer bound retained turns; checkout restores earlier views. Full request budgeting, stable cache prefixes and isolated subtasks are proposed in [RFC-0004](docs/rfcs/0004-context-budget-cache-and-subtasks.md) (Draft). See [session tree and context](DESIGN.md#session-tree-and-context).
 
 ## RFCs
@@ -31,7 +31,7 @@ Status matches the [RFC index](docs/rfcs/README.md).
 
 - [RFC-0001](docs/rfcs/0001-harness-architecture-and-config.md) — Draft — settings ownership across model, agent, session and host.
 - [RFC-0002](docs/rfcs/0002-recoverable-tool-errors.md) — Implemented — recoverable tool errors and bounded model output.
-- [RFC-0003](docs/rfcs/0003-lifecycle-hooks-and-middleware.md) — Draft — lifecycle hooks and middleware.
+- [RFC-0003](docs/rfcs/0003-lifecycle-hooks-and-middleware.md) — Implemented — lifecycle hooks and middleware.
 - [RFC-0004](docs/rfcs/0004-context-budget-cache-and-subtasks.md) — Draft — context budget, stable cache prefixes and isolated subtasks.
 
 ## Run examples without a model account

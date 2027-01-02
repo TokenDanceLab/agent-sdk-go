@@ -253,13 +253,34 @@ func (a Agent) request(ctx context.Context, x *execution, n int, t Turn) (Step, 
 	if err := ctx.Err(); err != nil {
 		return Step{}, x.failAttempt(errors.Join(ErrNotSent, err))
 	}
-	step, err := a.invoke(ctx, x, t)
-	if err != nil {
-		if ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
-			err = errors.Join(err, ctx.Err())
+	out := a.invoke(ctx, x, t)
+	if out.refused {
+		err := joinCtxErr(ctx, out.err)
+		attempt := x.latest()
+		attempt.Canceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+		attempt.Status = ModelNotSent
+		attempt.Report.Usage = &Usage{}
+		x.OpenAttempt = ""
+		if x.session != nil && x.session.broken {
+			return Step{}, err
 		}
-		return Step{}, x.failAttempt(err)
+		if saveErr := x.save(); saveErr != nil {
+			return Step{}, errors.Join(err, saveErr)
+		}
+		return Step{}, err
 	}
+	if out.nextErr != nil {
+		classify := joinCtxErr(ctx, out.nextErr)
+		return Step{}, x.finishAttempt(classify, joinCtxErr(ctx, out.err))
+	}
+	if out.hookFailed {
+		return Step{}, x.failHookAttempt(joinCtxErr(ctx, out.err))
+	}
+	if out.err != nil {
+		err := joinCtxErr(ctx, out.err)
+		return Step{}, x.finishAttempt(err, err)
+	}
+	step := out.step
 	x.latest().Stage = "response"
 	if x.resuming {
 		for _, call := range step.Calls {

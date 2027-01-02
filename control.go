@@ -20,6 +20,9 @@ type Controls struct {
 	FollowUp <-chan string
 	// OnEvent runs synchronously in order. Return promptly and do not panic.
 	OnEvent func(Event)
+	// Hooks attaches runtime-only callbacks to this run. They are never
+	// persisted and do not change Host policy. Nil adds no work.
+	Hooks *Hooks
 }
 
 // Input records a consumed user message. AfterAnswer is empty for a correction.

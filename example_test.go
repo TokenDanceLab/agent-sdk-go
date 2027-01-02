@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/TokenDanceLab/agent-sdk-go"
 )
@@ -129,4 +130,46 @@ func ExampleResult() {
 	// Receipts before follow-up in Result: 1
 	// Receipts before follow-up in View: 0
 	// Reviewer receipts since follow-up: 0
+}
+
+func ExampleHooks() {
+	a := agents.Agent{
+		Model: func(_ context.Context, t agents.Turn) (agents.Step, error) {
+			if len(t.Receipts) == 0 {
+				return agents.Step{Calls: []agents.Call{{ID: "1", Name: "profile"}}}, nil
+			}
+			return agents.Step{Text: t.Receipts[0].Output}, nil
+		},
+		Execute: func(context.Context, agents.Call) (string, error) {
+			return "name: Ada\ntoken: secret-123", nil
+		},
+	}
+	hooks := &agents.Hooks{
+		AroundModel: func(ctx context.Context, call agents.ModelCall, next func(context.Context) (agents.Step, error)) (agents.Step, error) {
+			fmt.Println("model attempt", call.Step)
+			return next(ctx)
+		},
+		AroundTool: func(ctx context.Context, call agents.ToolCall, next func(context.Context) (string, error)) (string, error) {
+			out, err := next(ctx)
+			if err != nil {
+				return "", err
+			}
+			// The receipt and the next model turn see the hook's output.
+			return strings.ReplaceAll(out, "secret-123", "[redacted]"), nil
+		},
+		OnRunFinish: func(_ context.Context, summary agents.RunSummary) {
+			fmt.Println("finished with", len(summary.Result.Receipts), "receipt")
+		},
+	}
+	result, err := a.RunWith(context.Background(), "profile", agents.Controls{Hooks: hooks})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(result.Text)
+	// Output:
+	// model attempt 1
+	// model attempt 2
+	// finished with 1 receipt
+	// name: Ada
+	// token: [redacted]
 }

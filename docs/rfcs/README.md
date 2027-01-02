@@ -15,7 +15,7 @@ to check which changes are available in a published module.
 | --- | --- | --- |
 | [0001](0001-harness-architecture-and-config.md) | Draft | Which settings belong to the model, agent, session and host? |
 | [0002](0002-recoverable-tool-errors.md) | Implemented | Which tool failures can the model correct, and how should output limits work? |
-| [0003](0003-lifecycle-hooks-and-middleware.md) | Draft | Where should runtime-only tracing, metering, redaction and interception hooks attach? |
+| [0003](0003-lifecycle-hooks-and-middleware.md) | Implemented | Where should runtime-only tracing, metering, redaction and interception hooks attach? |
 | [0004](0004-context-budget-cache-and-subtasks.md) | Draft | How should a full request be budgeted, a cache prefix kept stable and an isolated subtask share its parent budget? |
 
 ## Propose a change

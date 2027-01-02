@@ -1,9 +1,10 @@
 # RFC-0003 · Lifecycle hooks and middleware
 
-- Status — Draft
+- Status — Implemented
 - Scope — `agents` and callers embedding `Controls` or `Host`
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [recoverable tool errors](0002-recoverable-tool-errors.md), [running controls](../../DESIGN.md)
-- Decision — pending review
+- Decision — Implemented (Shape B, runtime-only `Controls.Hooks`); refinements from the proposal are recorded in the body
+- Implementation — [PR #10](https://github.com/TokenDanceLab/agent-sdk-go/pull/10); tests in [hooks_test.go](../../hooks_test.go); runnable example in [example_test.go](../../example_test.go)
 
 ## Problem
 
@@ -84,19 +85,20 @@ type Hooks struct {
 	// AroundModel wraps one model attempt after projection and the
 	// BeforeModel guard. call.Turn is a snapshot without Continuation.
 	// next must be called at most once with the run context or a context
-	// derived from it.
+	// derived from it; the SDK rebinds the attempt reporter inside next.
 	AroundModel func(ctx context.Context, call ModelCall, next func(context.Context) (Step, error)) (Step, error)
 
 	// AroundTool wraps one authorized tool execution after the BeforeTools
 	// guard, corrections and any handoff planning. next executes the exact
-	// validated call at most once.
+	// validated call at most once with the run context or a context derived
+	// from it; the SDK rebinds the operation key inside next.
 	AroundTool func(ctx context.Context, call ToolCall, next func(context.Context) (string, error)) (string, error)
 
 	// OnRunFinish runs once on every normal return of RunWith, Run or Resume,
 	// including error and cancellation returns, after the final result and any
 	// turn commit or Committed stream have finished, and before RunFinished is
 	// emitted. It cannot change result or err. RunID is empty when validation
-	// failed before a turn was created.
+	// failed before a turn was created or loaded.
 	OnRunFinish func(ctx context.Context, summary RunSummary)
 }
 
@@ -142,7 +144,7 @@ hook inputs.
 
 | Point | Order |
 | --- | --- |
-| Model attempt | `Host.Project` → `Host.Before` (`BeforeModel`) → `ModelStarted` → `AroundModel` → `Model` → decision validation and save → `Host.Stream` (`Accepted`) |
+| Model attempt | `Host.Project` → `Host.Before` (`BeforeModel`) → `ModelStarted` → attempt save → `AroundModel` → `Model` → decision validation and save → `Host.Stream` (`Accepted`) |
 | Tool group | `ToolRequested` per call → `Host.Before` (`BeforeTools`) → correction and context checks → handoff `Plan` → intent and in-flight save → `AroundTool` → `Execute` → outcomes saved → `ToolConfirmed` / `ToolErrored` / `ToolDenied` / `ToolUnconfirmed` per call in request order → `ToolSkipped` |
 | Run return | loop or turn commit → `Host.Stream` (`Committed`) → `OnRunFinish` → `RunFinished` event |
 
@@ -154,6 +156,9 @@ hook inputs.
   `ReportModel(ctx, ...)` and `EmitText(ctx, ...)` behave as they do inside
   `Model`. The tool hook runs with the operation key in `ctx`, so
   `OperationID(ctx)` returns the same value in `AroundTool` and `Execute`.
+  The SDK rebinds the attempt reporter and the operation key inside `next`, so
+  the IDs inside `Model` and `Execute` match the hook's call even when the hook
+  passes a context that does not derive from the run context.
 - During independent parallel reads `AroundTool` runs concurrently on executor
   goroutines. Receipts, events and `Result` stay in request order. Hooks
   shared by concurrent runs or parallel reads must be concurrency-safe and
@@ -175,9 +180,9 @@ executor or model outcome.
 | Situation | Recorded behavior |
 | --- | --- |
 | Hook calls `next`; `next` returns `ErrDenied`, `ErrPaused`, a cancellation, `Recoverable(...)` or another error; hook returns `nil` | The `next` error is restored and classified exactly as without the hook. `ctx.Err()` is joined when cancellation coincided with the error. |
-| Hook calls `next`; `next` returns an error; hook returns another error | The call is classified from the `next` error alone. The hook error is joined for diagnostics but cannot add `ErrDenied` or `Recoverable` when `next` returned an uncertain error. |
+| Hook calls `next`; `next` returns an error; hook returns another error | The call is classified from the `next` error alone. The hook error is joined for diagnostics but cannot add `ErrDenied`, `Recoverable` or a model classification sentinel (`ErrNotSent`, `ErrModelFailed`) that the `next` error lacked. |
 | Hook calls `next`; `next` returns success; hook returns success | Success. A hook may return a redacted tool output or a modified `Step`; validation still runs on the returned step before a decision is accepted. |
-| Hook calls `next`; `next` returns success; hook returns an error | The effect may have happened. A tool call is recorded as unconfirmed, never denied, recoverable or confirmed. A model attempt is marked `ModelFailed`; any reported usage stays in the attempt report. If the only hook error is the run context's cancellation, a confirmed write stays confirmed and the run returns cancellation as it does today. |
+| Hook calls `next`; `next` returns success; hook returns an error | The effect may have happened. A tool call is recorded as unconfirmed, never denied, recoverable or confirmed. A model attempt is marked `ModelFailed`; any reported usage stays in the attempt report. If the only hook error is the run context's cancellation, a confirmed write stays confirmed and the run returns cancellation as it does today; the receipt keeps the hook's output, or the executor's output when the hook returned none. |
 | Tool hook returns before calling `next` with `ErrDenied` | `ToolDenied` with no external effect. `Execute` is not called. |
 | Tool hook returns before calling `next` with `Recoverable(...)` | `ReceiptError` with no external effect, as if the executor returned it. |
 | Tool hook returns before calling `next` with a nil error | Contract violation: `ErrHook` joined with `ErrDenied`. A hook cannot fabricate a confirmed receipt. |
@@ -201,7 +206,9 @@ bypass `ErrInvalidStep`, duplicate call checks or budget checks by editing a
   must fail the precedence tests.
 - Hook-returned output is the authoritative output for the receipt and for
   `MaxToolOutputBytes`; the SDK does not retain a second unredacted copy for
-  the hook's transformation.
+  the hook's transformation. The one exception is a tool hook whose only error
+  is the run cancellation and whose output is empty: the confirmed receipt then
+  keeps the executor's output.
 - The root `agents` package stays standard-library only. The types above add
   no dependency.
 
@@ -218,7 +225,8 @@ bypass `ErrInvalidStep`, duplicate call checks or budget checks by editing a
   alter dispatch budgets or approve a call. `Host.Project`, `Handoffs` and
   `Stream` are unchanged.
 - `OnEvent` remains metadata-only. Hooks do not replace events, and every
-  normal return still ends with one `RunFinished` event after `OnRunFinish`.
+  normal return still ends with one `RunFinished` event after `OnRunFinish`
+  (a session lock failure still suppresses `RunFinished`, as before).
 - `OperationID(ctx)` and `AttemptID(ctx)` keep their existing meanings in
   `Execute` and `Model`; they also work inside `AroundTool` and `AroundModel`.
 - `testdata/` cursor fixtures 1 through 4 are untouched. Hook errors can
@@ -276,6 +284,11 @@ All cases run offline with scripted models, executors and event recorders.
 
 ## Alternatives and open questions
 
+- A host that wraps a durable ledger boundary (`BeginStep` → permit →
+  `EndStep`) around `Execute` records the executor's output before
+  `AroundTool` returns. For such a host a hook transformation is post-ledger,
+  so `Hooks` cannot provide redaction before the ledger write; redact inside
+  the executor or at the ledger boundary.
 - Shape A could stay as an undocumented wrapper pattern for callers that
   need only timers. It does not cover the loop lifecycle, so this RFC does not
   export a wrapper helper.
