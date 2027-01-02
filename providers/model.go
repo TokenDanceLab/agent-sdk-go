@@ -134,7 +134,7 @@ var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // empty string for anonymous requests. No provider environment is consulted.
 func New(cfg Config, key string) (agents.Model, error) {
 	if !cfg.Effort.valid() {
-		return nil, ErrConfig
+		return nil, fmt.Errorf("%w: unknown reasoning effort %q", ErrConfig, cfg.Effort)
 	}
 	u, err := url.Parse(cfg.BaseURL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
