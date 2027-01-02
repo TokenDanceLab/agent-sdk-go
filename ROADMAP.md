@@ -10,12 +10,16 @@ See [DESIGN.md](DESIGN.md) for current runtime behavior and
 
 - Budget the entire model request, including instructions, tool definitions,
   history, current results and attachments. Explore stable cache prefixes and
-  temporary media that can stay out of journals.
+  temporary media that can stay out of journals. See
+  [RFC-0004](docs/rfcs/0004-context-budget-cache-and-subtasks.md).
 - Relate progress, approvals and usage to the operation that produced them.
   Let an application release resources during a long wait, then verify fresh
-  authority before resuming it.
+  authority before resuming it. Runtime hooks in
+  [RFC-0003](docs/rfcs/0003-lifecycle-hooks-and-middleware.md) cover tracing,
+  metering and redaction around model and tool calls.
 - Support isolated subtasks that return a result to the parent and share its
-  budget and cancellation signal.
+  budget and cancellation signal. See
+  [RFC-0004](docs/rfcs/0004-context-budget-cache-and-subtasks.md).
 
 ## Editor and tools
 
