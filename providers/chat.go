@@ -71,6 +71,7 @@ func (e endpoint) chat(key string) agents.Model {
 			defer stream.Close()
 			var acc oa.ChatCompletionAccumulator
 			finished := false
+			var terminalFinish string
 			for stream.Next() {
 				chunk := stream.Current()
 				var finish string
@@ -83,10 +84,14 @@ func (e endpoint) chat(key string) agents.Model {
 						return agents.Step{}, err
 					}
 				}
-				if len(chunk.Choices) == 0 && finished && chunk.JSON.Usage.Valid() {
-					continue
+				if finished {
+					if chunk.JSON.Usage.Valid() &&
+						(len(chunk.Choices) == 0 || len(chunk.Choices) == 1 && usageSummary(chunk.Choices[0], terminalFinish)) {
+						continue
+					}
+					return agents.Step{}, ErrResponse
 				}
-				if finished || len(chunk.Choices) != 1 || chunk.Choices[0].Index != 0 {
+				if len(chunk.Choices) != 1 || chunk.Choices[0].Index != 0 {
 					return agents.Step{}, ErrResponse
 				}
 				choice := chunk.Choices[0]
@@ -102,7 +107,9 @@ func (e endpoint) chat(key string) agents.Model {
 				if err := e.emit(ctx, choice.Delta.Content); err != nil {
 					return agents.Step{}, err
 				}
-				finished = finish != ""
+				if finish != "" {
+					finished, terminalFinish = true, finish
+				}
 			}
 			if err := stream.Err(); err != nil {
 				return agents.Step{}, publicError(err)
@@ -138,4 +145,13 @@ func (e endpoint) chat(key string) agents.Model {
 		}
 		return decision(t, append(req.Messages, m.ToParam()), "", calls), nil
 	}
+}
+
+// usageSummary reports whether a choice on a post-finish frame only restates
+// the terminal choice for a usage summary, without carrying new content.
+func usageSummary(choice oa.ChatCompletionChunkChoice, finish string) bool {
+	d := choice.Delta
+	return choice.Index == 0 && (choice.FinishReason == "" || choice.FinishReason == finish) &&
+		d.Content == "" && d.Refusal == "" && len(d.ToolCalls) == 0 &&
+		d.FunctionCall.Name == "" && d.FunctionCall.Arguments == ""
 }
