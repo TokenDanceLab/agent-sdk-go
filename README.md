@@ -1,16 +1,25 @@
 # TokenDance Agent SDK for Go
 
-[简体中文](README.zh-CN.md) · [Quickstart](docs/quickstart.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) · [Editor setup](cmd/tdagent/README.md) · [Releases](https://github.com/TokenDanceLab/agent-sdk-go/releases)
+[简体中文](README.zh-CN.md) · [Quickstart](docs/quickstart.md) · [Go reference](https://pkg.go.dev/github.com/TokenDanceLab/agent-sdk-go) · [Design](DESIGN.md) · [RFCs](docs/rfcs/README.md) · [Contributing](CONTRIBUTING.md) · [Releases](https://github.com/TokenDanceLab/agent-sdk-go/releases)
 
 Build agents that can take direction, hand work to a specialist and pick up
-an interrupted task. Embed the SDK in a Go service or CLI, or launch
-[`tdagent`](cmd/tdagent/README.md) from an [ACP](https://agentclientprotocol.com/)
-editor. Both use the same execution loop.
+an interrupted task. Embed the SDK in a Go service or CLI, or use
+[TokenDance Code](https://github.com/TokenDanceLab/tokendance-code), the
+standalone coding CLI and [ACP](https://agentclientprotocol.com/) harness
+built on this SDK.
 
 Our goal is to keep people in control as tasks grow longer and move between
 applications. At any point, you should be able to tell what the agent was
 asked to do, which actions took effect and what needs a decision before it
 continues.
+
+## Where it fits
+
+| Layer | Project | Role |
+| --- | --- | --- |
+| L0 | TokenDance Agent SDK (this repository) | Go SDK for embedding a bounded, recoverable agent loop in services, CLIs and coding agents. |
+| L1 | [TokenDance Code](https://github.com/TokenDanceLab/tokendance-code) | First-party standalone Coding CLI and ACP harness (`tokendance`) built on the SDK. |
+| L2 | [AgentHub](https://github.com/TokenDanceLab/agenthub) | Open-source multi-agent workbench that drives `tokendance acp` alongside Claude Code, Codex, DeepSeek, Antigravity and Pi. |
 
 ## Try an interrupted write
 
@@ -53,6 +62,14 @@ Watch the [terminal demo](docs/quickstart.md#explore-go-code-in-the-terminal)
 locate a function, read its source and check formatting in a sample project.
 
 ## Connect an editor
+
+Use [TokenDance Code](https://github.com/TokenDanceLab/tokendance-code)
+(`tokendance acp`) as the first-party standalone CLI and ACP harness built on
+this SDK.
+
+The lightweight reference harness [`cmd/tdagent`](cmd/tdagent/README.md) stays
+frozen in this repository for compatibility until TokenDance Code ships its
+first formal release:
 
 ```sh
 go install github.com/TokenDanceLab/agent-sdk-go/cmd/tdagent@latest
