@@ -45,8 +45,10 @@ type Agent struct {
 	Model Model
 	// Execute checks the current authority and dispatches one call. Nil denies
 	// every call. Return ErrDenied only when the call never took effect.
-	// A nil error confirms the call regardless of the output text. For a
-	// handoff, return nil only after the target accepts the transfer.
+	// Return Recoverable when an authorized call had no effect and the model can
+	// correct its input within the remaining budget. A nil error confirms the
+	// call regardless of the output text. For a handoff, return nil only after
+	// the target accepts the transfer.
 	Execute func(context.Context, Call) (string, error)
 	// MaxSteps counts model decisions, including the final answer. Zero means eight.
 	MaxSteps int
@@ -54,6 +56,10 @@ type Agent struct {
 	MaxCalls int
 	// MaxParallelReads bounds simultaneous reads per run. Zero or one is serial.
 	MaxParallelReads int
+	// MaxToolOutputBytes bounds the UTF-8 byte length of one tool result projected
+	// to the model. Zero leaves tool outputs unbounded. Full outputs remain on
+	// Receipt.Output for reconciliation.
+	MaxToolOutputBytes int
 	// IsIndependentRead must opt in every call in a batch for parallel execution.
 	// Only classify independent, side-effect-free calls with a concurrency-safe
 	// executor. This check must be pure. Execute still authorizes each call.
@@ -95,10 +101,23 @@ type Call struct {
 	Input string
 }
 
-// Receipt binds a confirmed tool output to the exact request that produced it.
+// Receipt binds a tool outcome to the exact request that produced it.
+// Output holds the full authoritative output for reconciliation, or the safe
+// error message when Status is ReceiptError. ModelOutput is set only when the
+// model received a bounded representation different from Output.
 type Receipt struct {
-	Call   Call
-	Output string
+	Call        Call
+	Output      string
+	Status      ReceiptStatus `json:",omitempty"`
+	ModelOutput string        `json:",omitempty"`
+}
+
+// ModelView returns ModelOutput when bounded, otherwise Output.
+func (r Receipt) ModelView() string {
+	if r.ModelOutput != "" {
+		return r.ModelOutput
+	}
+	return r.Output
 }
 
 // Result retains confirmed receipts even on error. Text is final on success
@@ -148,7 +167,7 @@ func (a Agent) RunWith(ctx context.Context, prompt string, c Controls) (Result, 
 }
 
 func (a *Agent) defaults() error {
-	if a.Model == nil || a.MaxSteps < 0 || a.MaxCalls < 0 || a.MaxParallelReads < 0 {
+	if a.Model == nil || a.MaxSteps < 0 || a.MaxCalls < 0 || a.MaxParallelReads < 0 || a.MaxToolOutputBytes < 0 {
 		return ErrConfig
 	}
 	if a.MaxSteps == 0 {
@@ -377,7 +396,7 @@ func (a Agent) reissuesWrite(x *execution, call Call) bool {
 	}
 	key := inputKey(call.Input)
 	for i, prior := range x.Result.Receipts {
-		if i >= start && prior.Call.Name == call.Name && inputKey(prior.Call.Input) == key {
+		if i >= start && prior.Status != ReceiptError && prior.Call.Name == call.Name && inputKey(prior.Call.Input) == key {
 			return true
 		}
 	}

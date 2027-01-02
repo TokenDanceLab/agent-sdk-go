@@ -8,9 +8,6 @@ See [DESIGN.md](DESIGN.md) for current runtime behavior and
 
 ## Execution and recovery
 
-- Let a model correct a bad tool argument within its remaining budget. Keep
-  refusals and uncertain writes distinct. Bound large outputs without losing
-  the evidence needed for recovery. [RFC-0002](docs/rfcs/0002-recoverable-tool-errors.md)
 - Make a recipient's view of inputs and receipts easy to inspect after a
   handoff, including on cancellation. Keep the original audit intact.
   [RFC-0001](docs/rfcs/0001-harness-architecture-and-config.md)
@@ -34,14 +31,14 @@ See [DESIGN.md](DESIGN.md) for current runtime behavior and
   with repeatable offline scenarios. Explore optional external tool adapters
   such as MCP when an application needs them.
 
-For now, [`cmd/tdagent`](cmd/tdagent/README.md) stays in this repository as a
-lightweight reference ACP and CLI harness so it can evolve alongside the core
-execution loop, tools and recovery contracts. A standalone full-featured
-CLI/TUI product repository (`TokenDance Agent`) is intentionally deferred, and
-will only be split out if an interactive TUI, plugin or MCP ecosystem, and
-independent release cadence would otherwise bloat the SDK's lightweight
-dependency tree.
+This repository stays a pure, lightweight Go execution SDK (`agents`,
+`providers`, `sessionfile`) independent of model protocols, storage engines and
+terminal UI dependencies. The full first-party Coding CLI (`TokenDance Code`,
+command `tokendance` with interactive, `run` and `acp` modes) is planned as its
+own repository consuming this SDK. Until `TokenDance Code` ships its first
+usable release, [`cmd/tdagent`](cmd/tdagent/README.md) remains frozen here as a
+lightweight reference ACP harness for compatibility and will be retired cleanly
+once the standalone CLI takes over.
 
-The Go core stays independent of model protocols and storage engines. Hosts
-own identity, billing, long-term memory and scheduling. To propose a design,
-start with the [RFC process](docs/rfcs/README.md).
+Hosts own identity, billing, long-term memory and scheduling. To propose a
+design, start with the [RFC process](docs/rfcs/README.md).

@@ -50,10 +50,20 @@ func TestGoTools(t *testing.T) {
 	if err := root.WriteFile("large.go", make([]byte, 32769), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"../sample.go", "/sample.go", ".hidden.go", "key.txt", "large.go", "x\\sample.go"} {
+	for _, path := range []string{"../sample.go", "/sample.go", ".hidden.go", "key.txt", "x\\sample.go"} {
 		if _, err := p.Read(t.Context(), gotools.FileArg{Path: path}); !errors.Is(err, agents.ErrDenied) {
 			t.Errorf("read %s: %v", path, err)
 		}
+	}
+	for _, path := range []string{"missing.go", "large.go"} {
+		var te *agents.ToolError
+		if _, err := p.Read(t.Context(), gotools.FileArg{Path: path}); !errors.As(err, &te) || errors.Is(err, agents.ErrDenied) {
+			t.Errorf("expected recoverable error for %s, got %v", path, err)
+		}
+	}
+	var te *agents.ToolError
+	if _, err := p.Search(t.Context(), gotools.SearchArg{Text: "   "}); !errors.As(err, &te) || errors.Is(err, agents.ErrDenied) {
+		t.Errorf("expected recoverable error for blank search, got %v", err)
 	}
 	if got, err := p.Search(t.Context(), gotools.SearchArg{Text: "findMe"}); err != nil || got != "sample.go:2: func findMe(){}" {
 		t.Fatal(got, err)

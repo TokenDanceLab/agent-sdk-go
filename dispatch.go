@@ -97,7 +97,7 @@ type outcome struct {
 func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) error {
 	if len(calls) == 1 {
 		out, err := a.execute(ctx, x, calls[0])
-		return x.record(calls, []outcome{{output: out, err: err}})
+		return x.record(ctx, a.MaxToolOutputBytes, calls, []outcome{{output: out, err: err}})
 	}
 	results := make([]outcome, len(calls))
 	var wg sync.WaitGroup
@@ -113,7 +113,7 @@ func (a Agent) executeGroup(ctx context.Context, x *execution, calls []Call) err
 			panic(row.panicValue)
 		}
 	}
-	return x.record(calls, results)
+	return x.record(ctx, a.MaxToolOutputBytes, calls, results)
 }
 
 func (a Agent) execute(ctx context.Context, x *execution, c Call) (string, error) {
@@ -134,20 +134,48 @@ func (r *Result) uncertain(c Call) {
 	}
 }
 
-func (x *execution) record(calls []Call, results []outcome) error {
+func (x *execution) record(ctx context.Context, maxOutputBytes int, calls []Call, results []outcome) error {
 	var failure error
+	kinds := make([]EventKind, len(results))
+	handoffErrored := false
 	for i, item := range results {
 		if item.err == nil {
-			x.Result.Receipts = append(x.Result.Receipts, Receipt{Call: calls[i], Output: item.output})
+			x.Result.Receipts = append(x.Result.Receipts, Receipt{
+				Call:        calls[i],
+				Output:      item.output,
+				ModelOutput: boundOutput(item.output, maxOutputBytes),
+			})
+			kinds[i] = ToolConfirmed
+			continue
+		}
+		if msg, ok := recoverableToolError(ctx, item.err); ok {
+			x.Result.Receipts = append(x.Result.Receipts, Receipt{
+				Call:        calls[i],
+				Output:      msg,
+				Status:      ReceiptError,
+				ModelOutput: boundOutput(msg, maxOutputBytes),
+			})
+			kinds[i] = ToolErrored
+			if x.Intent != nil {
+				handoffErrored = true
+			}
 			continue
 		}
 		if !errors.Is(item.err, ErrDenied) {
 			x.Result.uncertain(calls[i])
+			kinds[i] = ToolUnconfirmed
+		} else {
+			kinds[i] = ToolDenied
+		}
+		err := item.err
+		var te *ToolError
+		if ctx.Err() != nil && errors.As(err, &te) && !errors.Is(err, ctx.Err()) {
+			err = errors.Join(ctx.Err(), err)
 		}
 		if failure == nil {
-			failure = item.err
+			failure = err
 		} else {
-			failure = errors.Join(failure, item.err)
+			failure = errors.Join(failure, err)
 		}
 	}
 	x.InFlight = 0
@@ -159,6 +187,9 @@ func (x *execution) record(calls []Call, results []outcome) error {
 		if x.Result.Unconfirmed == nil {
 			x.Intent = nil
 		}
+	} else if handoffErrored {
+		x.Waiting = nil
+		x.Intent = nil
 	} else if transferring {
 		x.confirmHandoff()
 	}
@@ -166,14 +197,8 @@ func (x *execution) record(calls []Call, results []outcome) error {
 	if err := x.save(); err != nil {
 		return errors.Join(err, failure)
 	}
-	for i, item := range results {
-		kind := ToolConfirmed
-		if errors.Is(item.err, ErrDenied) {
-			kind = ToolDenied
-		} else if item.err != nil {
-			kind = ToolUnconfirmed
-		}
-		x.control.emit(kind, x.Result.Steps, calls[i])
+	for i := range results {
+		x.control.emit(kinds[i], x.Result.Steps, calls[i])
 	}
 	if failure != nil || transferring {
 		x.control.skip(x.Result.Steps, remaining)

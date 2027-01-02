@@ -69,7 +69,7 @@ func (x *execution) planHandoff(ctx context.Context, c Call) error {
 		return err
 	}
 	if err != nil || !plan.valid() {
-		return x.record([]Call{c}, []outcome{{err: errors.Join(ErrDenied, err)}})
+		return x.record(ctx, 0, []Call{c}, []outcome{{err: errors.Join(ErrDenied, err)}})
 	}
 	if taken, err := x.take(ctx, x.Result.Steps, ""); err != nil || taken {
 		return err
@@ -110,7 +110,7 @@ func (x *execution) bind(ctx context.Context) (Agent, error) {
 	if ctx.Err() != nil {
 		return Agent{}, ctx.Err()
 	}
-	if err != nil || a.Model == nil || a.MaxParallelReads < 0 {
+	if err != nil || a.Model == nil || a.MaxParallelReads < 0 || a.MaxToolOutputBytes < 0 {
 		return Agent{}, errors.Join(ErrTargetUnavailable, err)
 	}
 	a.MaxSteps, a.MaxCalls = x.MaxSteps, x.MaxCalls
@@ -162,7 +162,7 @@ func (r *checkpoint) validHandoffs() bool {
 	// Each acknowledged transfer tool has exactly one visibility boundary.
 	n := 0
 	for i, receipt := range r.Result.Receipts {
-		if receipt.Call.Name != r.HandoffTool {
+		if receipt.Call.Name != r.HandoffTool || receipt.Status == ReceiptError {
 			continue
 		}
 		if n >= len(r.Result.Transfers) || r.Result.Transfers[n].AfterReceipts != i+1 {

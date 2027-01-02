@@ -264,7 +264,7 @@ func (s *Session) Resolve(runID string, receipts ...Receipt) error {
 		return ErrUnresolved
 	}
 	for i, item := range receipts {
-		if item.Call != unknown[i] {
+		if item.Call != unknown[i] || !validReceiptStatus(item.Status) {
 			return ErrUnresolved
 		}
 	}

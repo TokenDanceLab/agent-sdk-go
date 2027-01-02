@@ -119,8 +119,9 @@ func TestTypedInput(t *testing.T) {
 	const ok = `{"from":{"item":"A"},"count":9007199254740993}`
 	for _, raw := range []string{"", "null", "[]", "{}", ok + "{}", `{"from":{},"count":0}`, `{"from":{"item":null},"count":0}`,
 		`{"from":{"item":"A"},"Count":0}`, `{"from":{"item":"A"},"count":-2}`, `{"from":{"item":"A","bad":0},"count":1}`, `{"from":{"item":"A"},"count":0,"count":1}`, `{"from":{"item":"A"},"count":"1"}`} {
-		if _, err := run(t.Context(), agents.Call{Name: "move", Input: raw}); !errors.Is(err, agents.ErrDenied) {
-			t.Errorf("accepted %s", raw)
+		var te *agents.ToolError
+		if _, err := run(t.Context(), agents.Call{Name: "move", Input: raw}); !errors.As(err, &te) || errors.Is(err, agents.ErrDenied) {
+			t.Errorf("expected recoverable error for %s, got %v", raw, err)
 		}
 	}
 	if _, err := run(t.Context(), agents.Call{Name: "other", Input: ok}); !errors.Is(err, agents.ErrDenied) {
@@ -128,8 +129,10 @@ func TestTypedInput(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := run(ctx, agents.Call{Name: "move", Input: ok}); !errors.Is(err, context.Canceled) || !errors.Is(err, agents.ErrDenied) {
-		t.Error(err)
+	for _, raw := range []string{ok, "{}"} {
+		if _, err := run(ctx, agents.Call{Name: "move", Input: raw}); !errors.Is(err, context.Canceled) || !errors.Is(err, agents.ErrDenied) {
+			t.Errorf("canceled %s: %v", raw, err)
+		}
 	}
 	out, err := run(t.Context(), agents.Call{Name: "move", Input: ok})
 	if err != nil || out != ok || calls != 1 {

@@ -102,7 +102,7 @@ func (s *server) run(ctx context.Context, sess *session, sessionID string, turn 
 				turn.Tools = append(turn.Tools, tool)
 			}
 			s.finishTool(ctx, sessionID, tool, "completed")
-		case agents.ToolDenied, agents.ToolUnconfirmed:
+		case agents.ToolErrored, agents.ToolDenied, agents.ToolUnconfirmed:
 			s.finishTool(ctx, sessionID, tool, "failed")
 		}
 	}}

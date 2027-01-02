@@ -41,6 +41,7 @@ const (
 	FollowedUp      EventKind = "followed_up"
 	ToolRequested   EventKind = "tool_requested"
 	ToolConfirmed   EventKind = "tool_confirmed"
+	ToolErrored     EventKind = "tool_errored"
 	ToolSkipped     EventKind = "tool_skipped"
 	ToolDenied      EventKind = "tool_denied"
 	ToolUnconfirmed EventKind = "tool_unconfirmed"
