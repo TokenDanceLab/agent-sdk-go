@@ -1,10 +1,10 @@
 # RFC-0005 · Reasoning effort across model protocols
 
-- Status — Draft
+- Status — Accepted
 - Scope — `providers` and callers that build `providers.Config`
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [lifecycle hooks](0003-lifecycle-hooks-and-middleware.md), [protocol adapters](../../DESIGN.md#protocol-adapters)
 - Discussion — [PR #11](https://github.com/TokenDanceLab/agent-sdk-go/pull/11)
-- Decision — pending review
+- Decision — Accepted on 2027-01-02: Shape A, one `Effort` level with `none`, `low`, `medium`, `high`, `xhigh`, `max` and a zero value that leaves the choice to the provider. The budget value object stays out until a consumer needs it.
 
 ## Problem
 
@@ -120,6 +120,9 @@ and builds no request. Each protocol builder maps a set level as follows.
 
 - An unset level sends nothing. Every other request field, including
   `MaxOutputTokens`, `store`, `include` and the tool list, is unchanged.
+- The Messages mapping sends `output_config.effort` only. It does not enable
+  `adaptive` thinking, because a model that does not recognize it would reject
+  the request.
 - The SDK does not know which levels a model accepts. It keeps no model
   catalog and never translates one protocol's vocabulary into another's.
 - Streaming, tool calls, reasoning-item continuation, thinking-block
@@ -180,5 +183,6 @@ non-streaming.
   Sending `disabled` is explicit and matters for models that think by default.
 - A model catalog could let `providers.New` reject levels a model does not
   accept. Out of scope here.
-- The first-party gateway must forward `output_config` for the Messages
-  mapping to reach Anthropic. Confirm with one real request before release.
+- The first-party gateway forwards `output_config` on its Claude-compatible
+  channels; its source and unit tests were checked on 2027-01-02. A request
+  against a live model is still outside offline verification.
