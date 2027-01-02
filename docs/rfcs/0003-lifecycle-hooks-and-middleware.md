@@ -3,7 +3,8 @@
 - Status — Implemented
 - Scope — `agents` and callers embedding `Controls` or `Host`
 - Related — [configuration lifetimes](0001-harness-architecture-and-config.md), [recoverable tool errors](0002-recoverable-tool-errors.md), [running controls](../../DESIGN.md)
-- Decision — Implemented (Shape B, runtime-only `Controls.Hooks`); refinements from the proposal are recorded in the body; contract tests live in `hooks_test.go` and the runnable example in `example_test.go`
+- Decision — Implemented (Shape B, runtime-only `Controls.Hooks`); refinements from the proposal are recorded in the body
+- Implementation — [PR #10](https://github.com/TokenDanceLab/agent-sdk-go/pull/10); tests in [hooks_test.go](../../hooks_test.go); runnable example in [example_test.go](../../example_test.go)
 
 ## Problem
 
